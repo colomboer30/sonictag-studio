@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SonicTag Studio
+GenericName=Editor de tags de música
+Comment=Edite tags, capas e nomes dos seus arquivos de música
+Exec=sonictag-studio
+Icon=sonictag-studio
+Terminal=false
+Categories=AudioVideo;Audio;Music;AudioVideoEditing;
+Keywords=tags;mp3;flac;musica;album;capa;musicbrainz;
+StartupWMClass=SonicTag Studio

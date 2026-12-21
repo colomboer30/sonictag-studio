@@ -1,0 +1,23 @@
+#!/usr/bin/make -f
+# Empacotamento Debian do SonicTag Studio (app Python puro, sem compilação).
+# Para gerar o .deb sem debhelper instalado, use ./build-deb.sh na raiz.
+
+%:
+	dh $@
+
+override_dh_auto_install:
+	install -d debian/sonictag-studio/usr/lib/sonictag-studio/sonictag
+	install -m 0644 sonictag/__init__.py sonictag/__main__.py \
+		sonictag/app.py sonictag/core.py \
+		debian/sonictag-studio/usr/lib/sonictag-studio/sonictag/
+	install -m 0644 sonictag.svg \
+		debian/sonictag-studio/usr/lib/sonictag-studio/sonictag.svg
+	install -d debian/sonictag-studio/usr/bin
+	install -m 0755 debian/sonictag-studio.launcher \
+		debian/sonictag-studio/usr/bin/sonictag-studio
+	install -d debian/sonictag-studio/usr/share/applications
+	install -m 0644 debian/sonictag-studio.desktop \
+		debian/sonictag-studio/usr/share/applications/
+	install -d debian/sonictag-studio/usr/share/icons/hicolor/scalable/apps
+	install -m 0644 sonictag.svg \
+		debian/sonictag-studio/usr/share/icons/hicolor/scalable/apps/sonictag-studio.svg

@@ -1,0 +1,10 @@
+sonictag-studio (1.0.0-1) unstable; urgency=medium
+
+  * Primeira versão pública empacotada como .deb.
+  * Editor de tags em lote (MP3, FLAC, OGG, Opus, M4A/MP4, WAV, WMA),
+    renomeação com máscaras, auto-numeração na ordem manual, capa,
+    busca no MusicBrainz/Cover Art Archive e player externo isolado.
+  * Tema claro/escuro automático acompanhando o sistema e ícones
+    minimalistas que mudam de cor com o tema.
+
+ -- Estêvão Lourenço <280427853+colomboer30@users.noreply.github.com>  Mon, 21 Dec 2026 10:53:05 +0000

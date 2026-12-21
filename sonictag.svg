@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="fundo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#262031"/>
+      <stop offset="1" stop-color="#17141d"/>
+    </linearGradient>
+    <radialGradient id="selo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffc766"/>
+      <stop offset="1" stop-color="#e8a83e"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" rx="26" fill="url(#fundo)"/>
+  <!-- disco de vinil -->
+  <circle cx="56" cy="64" r="40" fill="#100e16" stroke="#3a3249" stroke-width="2"/>
+  <circle cx="56" cy="64" r="31" fill="none" stroke="#2b2438" stroke-width="2"/>
+  <circle cx="56" cy="64" r="24" fill="none" stroke="#2b2438" stroke-width="2"/>
+  <circle cx="56" cy="64" r="15" fill="url(#selo)"/>
+  <circle cx="56" cy="64" r="4" fill="#17141d"/>
+  <!-- etiqueta (tag) sobre o disco -->
+  <path d="M78 78 h26 a6 6 0 0 1 6 6 v20 a6 6 0 0 1 -6 6 H84 l-14 -16 z"
+        fill="#e8a83e" transform="rotate(0 94 94)"/>
+  <circle cx="82" cy="90" r="4.5" fill="#17141d"/>
+  <path d="M90 96 h14 M90 103 h10" stroke="#241703" stroke-width="3.5"
+        stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,26 @@
+Source: sonictag-studio
+Section: sound
+Priority: optional
+Maintainer: Estêvão Lourenço <280427853+colomboer30@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), python3
+Standards-Version: 4.6.2
+Homepage: https://github.com/colomboer30/sonictag-studio
+
+Package: sonictag-studio
+Architecture: all
+Depends: python3 (>= 3.10),
+ python3-pyqt6,
+ python3-mutagen,
+ python3-pil,
+ python3-requests,
+ ${misc:Depends}
+Recommends: ffmpeg
+Description: Editor de tags de música para Linux
+ SonicTag Studio é um editor de tags de música inspirado no TagScanner:
+ organiza a biblioteca, edita tags em lote, renomeia arquivos com
+ máscaras, numera faixas na ordem escolhida, busca capa e informações
+ no MusicBrainz e toca as faixas sem sair do app.
+ .
+ Formatos suportados: MP3, FLAC, OGG, Opus, M4A/MP4, WAV e WMA.
+ A reprodução usa um tocador externo isolado (ffplay, mpv ou VLC),
+ por isso o ffmpeg é recomendado.
