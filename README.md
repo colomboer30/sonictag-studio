@@ -1,6 +1,6 @@
 # SonicTag Studio
 
-Versão 1.0.0.
+Versão 1.1.0.
 
 Editor de tags de música para Linux, inspirado no TagScanner: organize sua
 biblioteca, edite tags em lote, renomeie arquivos com máscaras, busque capa
@@ -10,11 +10,11 @@ Formatos: MP3, FLAC, OGG, Opus, M4A/MP4, WAV e WMA.
 
 ## Instalação pelo pacote .deb (recomendado no Zorin OS / Ubuntu / Debian)
 
-Baixe o arquivo `sonictag-studio_1.0.0_all.deb` (na página de releases do
+Baixe o arquivo `sonictag-studio_1.1.0_all.deb` (na página de releases do
 projeto) e instale com dois cliques, ou pelo terminal:
 
 ```bash
-sudo apt install ./sonictag-studio_1.0.0_all.deb
+sudo apt install ./sonictag-studio_1.1.0_all.deb
 ```
 
 O `apt` baixa sozinho as dependências (Python, PyQt6, mutagen, Pillow,
@@ -77,6 +77,20 @@ mas testar antes é sempre melhor.)
 - **Renomear**: renomeia os arquivos a partir das tags, mostrando a prévia
   e avisando colisões antes de fazer qualquer coisa. **F2** renomeia um
   arquivo só, dentro do app.
+- **Editor de tags em abas**: **Básico** (título, artista, álbum, ano,
+  faixa, gênero, compositor, avaliação em estrelas, letra), **Avançado**
+  (ISRC, BPM, tonalidade, agrupamento, humor, gravadora, catálogo, código
+  de barras, tipo/país de lançamento, data original, nomes de ordenação,
+  IDs do MusicBrainz, ReplayGain, idioma, arranjador, produtor, letrista,
+  maestro, editora, copyright, codificador, subtítulo e letra
+  sincronizada em LRC) e **Ano Letivo** (código da coletânea,
+  trimestre/período e medalhas do Prêmio Legítimo, gravados dentro
+  do arquivo).
+  O mapeamento segue as convenções do MusicBrainz Picard e do Rufin:
+  as estrelas são gravadas como `FMPS_RATING`/`POPM` (o Rufin lê de
+  volta), valores múltiplos se separam com `;` e viram valores múltiplos
+  de verdade, e ao salvar só os campos alterados são reescritos — tags
+  de outros programas nunca são apagadas.
 - **Capa**: adicionar, extrair, remover e redimensionar pelo painel direito.
 - **Utilitários**: MAIÚSCULAS/minúsculas/Título, localizar e substituir,
   e corrigir acentos quebrados (mojibake, tipo "MÃºsica").
@@ -88,12 +102,52 @@ mas testar antes é sempre melhor.)
   faixa. Se nada aparecer, pode ser que o álbum — comum em lançamentos
   recentes — ainda não esteja cadastrado no MusicBrainz; confira a grafia
   nos campos da janela e busque de novo, ou tente só artista+álbum.
-- **⬇ Exportar**: playlist `.m3u8` e planilha `.csv`.
+- **Verificar qualidade** (Ctrl+Shift+Q): confere as faixas selecionadas
+  (ou todas) antes de entrarem no acervo — por exemplo, músicas vindas de
+  amigos. Para cada arquivo, um selo **aprovado / suspeito / reprovado**,
+  com os motivos: falso FLAC ou falso 320 (análise do corte de frequências
+  altas: conversor que regrava fonte já comprimida não cria qualidade, mas
+  deixa essa assinatura), formato/bitrate reais, volume estourado
+  (clipping), silêncio ou corte nas pontas, tags com propaganda de site,
+  capa com resolução baixa e duplicatas na pasta. A análise roda em
+  segundo plano, sem travar a tela, e usa o `ffmpeg` para decodificar —
+  sem ele, o app avisa e confere só formato e tags. O selo é uma
+  estimativa pela assinatura do áudio; quem decide é você.
+- **Configurações** (Ctrl+,): tema (automático/claro/escuro), versão ID3
+  padrão ao salvar, pasta inicial e lembrar a última pasta, player externo
+  preferido (ffplay/mpv/VLC), rigor e limiares do verificador, mostrar ou
+  ocultar a aba Ano Letivo, idioma (português por enquanto) e informações
+  sobre o app. Tudo fica salvo e é aplicado na hora.
+- **Ferramentas**: tags a partir do nome do arquivo, auto-numeração,
+  utilitários de texto (caixa, localizar/substituir, corrigir acentos),
+  exportar playlist `.m3u8`/planilha `.csv` e a versão ID3 ao salvar.
+  A barra de cima só mostra os botões essenciais, para Qualidade e
+  Config. ficarem sempre visíveis, mesmo em janela estreita.
 - **Salvar** (Ctrl+S): grava as alterações nos arquivos. **Desfazer**
   (Ctrl+Z) e **Refazer** (Ctrl+Y) funcionam para as edições. Se fechar com
   alterações pendentes, o app pergunta antes.
-- **ID3 v2.3/v2.4**: no canto da barra de ferramentas você escolhe a versão
-  das tags MP3/WAV. A v2.3 é a mais compatível (carros, aparelhos antigos).
+- **ID3 v2.3/v2.4**: em Ferramentas (ou nas Configurações) você escolhe a versão
+  das tags MP3/WAV. A v2.3 é a mais compatível (carros, aparelhos antigos);
+  a v2.4 é a que o Rufin grava e a que guarda valores múltiplos de verdade
+  (vários artistas/gêneros separados por `;`).
+
+## A aba "Ano Letivo" é o projeto pessoal do criador (e opcional)
+
+Os campos da aba **Ano Letivo** do editor — código da coletânea,
+trimestre/período e medalhas do Prêmio Legítimo — são do **Ano
+Letivo**, o projeto pessoal do criador do SonicTag: desde 2007
+(código AL) ele monta coletâneas trimestrais das músicas que ouviu,
+classifica cada uma de 1 a 5 estrelas e faz o **Prêmio Legítimo** de
+fim de ano com as de 5 estrelas (por exemplo, Prêmio Legítimo
+2026). Esses campos ficam gravados
+dentro do arquivo de música (tags customizadas do SonicTag), viajam com
+ele para qualquer computador e não atrapalham nenhum outro programa —
+quem não conhece os campos simplesmente os ignora, e o SonicTag nunca
+apaga tags de outros programas ao salvar.
+
+Se você só quer um editor de tags comum, pode ocultar a aba em
+**Configurações → Mostrar a aba Ano Letivo**. Ocultar não apaga nada dos
+arquivos; é só a aba que some da tela.
 
 ## Solução de problemas
 
@@ -140,7 +194,9 @@ python3 -m venv .venv
 ```
 
 Estrutura: `sonictag/core.py` (tags, máscaras, renomeação, exportação,
-MusicBrainz — sem interface) e `sonictag/app.py` (interface PyQt6).
+MusicBrainz), `sonictag/quality.py` (verificador de qualidade) e
+`sonictag/settings.py` (configurações) — todos sem interface — e
+`sonictag/app.py` (interface PyQt6).
 
 ## Licença
 

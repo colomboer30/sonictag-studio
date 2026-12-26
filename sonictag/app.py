@@ -27,13 +27,18 @@ from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
     QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QSpinBox, QDoubleSpinBox,
     QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar,
     QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QTableWidget,
-    QTableWidgetItem, QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QTableWidgetItem, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
-from . import core
-from .core import FIELD_LABELS, FIELDS, Track
+from . import core, quality
+from .settings import AppSettings, load_settings, save_settings
+from .core import (
+    ADVANCED_FIELDS, BASIC_FIELDS, FIELD_LABELS, FIELDS, MULTI_FIELDS,
+    PROJECT_FIELDS, Track,
+)
 
 COLUMNS = [
     ("arquivo", "Arquivo"), ("title", "Título"), ("artist", "Artista"),
@@ -106,9 +111,9 @@ QLabel:disabled {{ color: {p["faint"]}; }}
 /* ---- barra de ferramentas ---- */
 QToolBar {{ background: {p["toolbar"]}; border: none;
   border-bottom: 1px solid {p["border"]}; spacing: 2px; padding: 6px 8px; }}
-QToolBar::separator {{ background: {p["border"]}; width: 1px; margin: 6px 6px; }}
+QToolBar::separator {{ background: {p["border"]}; width: 1px; margin: 6px 4px; }}
 QToolButton {{ background: transparent; border: 1px solid transparent;
-  border-radius: 8px; padding: 6px 10px; color: {p["text_soft"]}; }}
+  border-radius: 8px; padding: 6px 7px; color: {p["text_soft"]}; }}
 QToolButton:hover {{ background: {p["hover"]};
   border-color: {p["hover_border"]}; color: {p["accent_soft"]}; }}
 QToolButton:pressed, QToolButton:checked {{ background: {p["pressed_bg"]};
@@ -139,7 +144,8 @@ QHeaderView::section:hover {{ background: {p["header_hover"]};
 QTableCornerButton::section {{ background: {p["header"]}; border: none; }}
 
 /* ---- campos e listas ---- */
-QLineEdit, QPlainTextEdit, QComboBox, QListWidget, QSpinBox {{
+QLineEdit, QPlainTextEdit, QComboBox, QListWidget, QSpinBox,
+QDoubleSpinBox {{
   background: {p["input"]}; border: 1px solid {p["input_border"]};
   border-radius: 8px; padding: 6px 9px; color: {p["text"]};
   selection-background-color: {p["selection"]};
@@ -184,6 +190,20 @@ QLabel#coverLabel {{ background: {p["cover_bg"]};
   border: 1px solid {p["input_border"]}; border-radius: 10px;
   padding: 8px; color: {p["muted"]}; }}
 QLabel#coverInfo {{ color: {p["muted"]}; font-size: 12px; }}
+QTabWidget::pane {{ border: 1px solid {p["border"]}; border-radius: 10px;
+  background: {p["surface"]}; top: -1px; }}
+QTabBar::tab {{ background: {p["surface_alt"]}; color: {p["muted"]};
+  border: 1px solid {p["border"]}; border-bottom: none;
+  border-top-left-radius: 8px; border-top-right-radius: 8px;
+  padding: 6px 14px; margin-right: 3px; }}
+QTabBar::tab:selected {{ background: {p["surface"]};
+  color: {p["accent_soft"]}; font-weight: bold; }}
+QTabBar::tab:hover {{ color: {p["accent_soft"]}; }}
+QToolButton#starButton {{ background: transparent; border: none;
+  padding: 2px; }}
+QToolButton#starButton:hover {{ background: {p["hover"]};
+  border-radius: 6px; }}
+QLabel#hintLabel {{ color: {p["muted"]}; font-size: 12px; }}
 
 /* ---- player ---- */
 QWidget#playerBar {{ background: {p["toolbar"]};
@@ -457,6 +477,37 @@ def _draw_icon(painter: QPainter, name: str, color: QColor):
             painter.drawPolyline(QPolygonF([
                 QPointF(x0, y0 + 10 * dy), QPointF(x0, y0),
                 QPointF(x0 + 10 * dx, y0)]))
+    elif name == "engrenagem":
+        import math
+        solid()
+        for angle in range(0, 360, 45):
+            painter.save()
+            painter.translate(24, 24)
+            painter.rotate(angle)
+            painter.drawRoundedRect(QRectF(-3.5, -20, 7, 10), 2, 2)
+            painter.restore()
+        painter.drawEllipse(QPointF(24, 24), 13, 13)
+        punch()
+        painter.drawEllipse(QPointF(24, 24), 5.5, 5.5)
+        unpunch()
+    elif name == "escudo":
+        solid()
+        path = QPainterPath()
+        path.moveTo(24, 5)
+        path.lineTo(39, 10)
+        path.lineTo(39, 23)
+        path.quadTo(39, 36, 24, 43)
+        path.quadTo(9, 36, 9, 23)
+        path.lineTo(9, 10)
+        path.closeSubpath()
+        painter.drawPath(path)
+        punch()
+        pen.setWidthF(5)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPolyline(QPolygonF([
+            QPointF(16, 24), QPointF(22, 30), QPointF(33, 17)]))
+        unpunch()
     elif name == "confere":
         stroke(6)
         painter.drawPolyline(QPolygonF([
@@ -487,6 +538,20 @@ def _draw_icon(painter: QPainter, name: str, color: QColor):
         painter.drawPath(path)
         stroke(4)
         painter.drawEllipse(QRectF(8, 8, 32, 32))
+    elif name in ("estrela", "estrela-vazia"):
+        import math
+        points = []
+        for i in range(10):
+            radius = 17 if i % 2 == 0 else 7.5
+            angle = -math.pi / 2 + i * math.pi / 5
+            points.append(QPointF(24 + radius * math.cos(angle),
+                                  24 + radius * math.sin(angle)))
+        if name == "estrela":
+            solid()
+            painter.drawPolygon(QPolygonF(points))
+        else:
+            stroke(3.5)
+            painter.drawPolygon(QPolygonF(points))
     else:  # desconhecido: ponto sólido, nunca quebra a interface
         solid()
         painter.drawEllipse(QPointF(24, 24), 7, 7)
@@ -572,7 +637,9 @@ class MainWindow(QMainWindow):
         self.tracks: list[Track] = []
         self.undo_stack: list = []
         self.redo_stack: list = []
-        self.id3_version = 3
+        self.settings_store = QSettings("SonicTag", "SonicTag Studio")
+        self.app_settings = load_settings(self.settings_store)
+        self.id3_version = self.app_settings.id3_versao
         self._loading = False
         self._worker = None
         # Reprodução em processo externo isolado (ffplay/mpv/vlc), nunca
@@ -588,8 +655,7 @@ class MainWindow(QMainWindow):
         self.current_playing: Track | None = None
         # Tema: preferência salva (automatico/claro/escuro). No automático,
         # segue o tema do sistema e muda junto se ele mudar.
-        settings = QSettings("SonicTag", "SonicTag Studio")
-        preference = settings.value("tema/preferencia", "automatico")
+        preference = self.app_settings.tema
         self.theme_preference = (preference if preference in
                                  ("automatico", "claro", "escuro")
                                  else "automatico")
@@ -600,6 +666,7 @@ class MainWindow(QMainWindow):
         self._icon_targets: list = []  # [alvo, nome do ícone, sobre âmbar]
         self._playing = False
         self._build_ui()
+        self._apply_project_tab_visibility()
         self._build_player()
         self._build_theme_selector()
         self.apply_theme(self.theme_preference, save=False)
@@ -648,6 +715,7 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.setStyleSheet(build_stylesheet(self.palette))
         self._refresh_icons()
+        self._refresh_star_icons()
         combo = getattr(self, "theme_combo", None)
         if combo is not None:
             index = ("automatico", "claro", "escuro").index(preference)
@@ -656,8 +724,8 @@ class MainWindow(QMainWindow):
                 combo.setCurrentIndex(index)
                 combo.blockSignals(False)
         if save:
-            QSettings("SonicTag", "SonicTag Studio").setValue(
-                "tema/preferencia", preference)
+            self.app_settings.tema = preference
+            save_settings(self.settings_store, self.app_settings)
 
     def _on_system_theme_changed(self):
         if self.theme_preference == "automatico":
@@ -734,16 +802,52 @@ class MainWindow(QMainWindow):
         self.resize(width, height)
         self.move(x, y)
 
+    def _adapt_toolbar(self):
+        """Barra adaptativa: se não couber, botões secundários viram
+        só ícone (nesta ordem) até caber — nenhum botão some para o
+        overflow » do Qt. Qualidade mantém o rótulo até o fim."""
+        toolbar = getattr(self, "toolbar", None)
+        if toolbar is None:
+            return
+        collapsible = [
+            getattr(self, name, None) for name in (
+                "musicbrainz_action", "tools_action", "rename_action",
+                "settings_action", "open_action")]
+        collapsible = [a for a in collapsible if a is not None]
+        for action in collapsible:
+            button = toolbar.widgetForAction(action)
+            if button is not None:
+                button.setToolButtonStyle(
+                    Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        for action in collapsible:
+            if toolbar.sizeHint().width() <= self.width():
+                break
+            button = toolbar.widgetForAction(action)
+            if button is not None:
+                button.setToolButtonStyle(
+                    Qt.ToolButtonStyle.ToolButtonIconOnly)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._adapt_toolbar()
+
     # ------------------------------------------------------------ interface
     def _build_ui(self):
+        # Barra enxuta de propósito (correção de 26/12/2026): a versão
+        # anterior pedia ~1726px e o Qt escondia Qualidade/Configurações
+        # no overflow » mesmo com a janela maximizada. Agora só os
+        # essenciais ficam visíveis (cabe em 900px); o secundário mora
+        # no menu Ferramentas. Qualidade e Configurações ficam no fim
+        # da barra, sempre à vista.
         toolbar = QToolBar("Principal")
         toolbar.setMovable(False)
         toolbar.setIconSize(QSize(20, 20))
         toolbar.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(toolbar)
+        self.toolbar = toolbar
 
-        def add_action(label, slot, shortcut=None, tip="", icon=None):
+        def make_action(label, slot, shortcut=None, tip="", icon=None):
             action = QAction(label, self)
             if icon:
                 self._register_icon(action, icon)
@@ -752,28 +856,50 @@ class MainWindow(QMainWindow):
             if tip:
                 action.setToolTip(tip)
             action.triggered.connect(slot)
-            toolbar.addAction(action)
             return action
 
-        add_action("Abrir pasta", self.open_folder, "Ctrl+O", icon="pasta")
+        def add_action(label, slot, shortcut=None, tip="", icon=None,
+                       icon_only=False):
+            action = make_action(label, slot, shortcut, tip, icon)
+            toolbar.addAction(action)
+            if icon_only:
+                button = toolbar.widgetForAction(action)
+                if button is not None:
+                    button.setToolButtonStyle(
+                        Qt.ToolButtonStyle.ToolButtonIconOnly)
+            return action
+
+        self.open_action = add_action(
+            "Abrir", self.open_folder, "Ctrl+O",
+            "Abrir pasta de músicas (Ctrl+O)", icon="pasta")
         self.save_action = add_action(
             "Salvar", self.save_all, "Ctrl+S",
-            "Salva as alterações nos arquivos", icon="salvar")
+            "Salva as alterações nos arquivos (Ctrl+S)", icon="salvar")
         toolbar.addSeparator()
-        self.undo_action = add_action("Desfazer", self.undo, "Ctrl+Z", icon="desfazer")
-        self.redo_action = add_action("Refazer", self.redo, "Ctrl+Y", icon="refazer")
+        self.undo_action = add_action(
+            "Desfazer", self.undo, "Ctrl+Z", "Desfazer (Ctrl+Z)",
+            icon="desfazer", icon_only=True)
+        self.redo_action = add_action(
+            "Refazer", self.redo, "Ctrl+Y", "Refazer (Ctrl+Y)",
+            icon="refazer", icon_only=True)
         toolbar.addSeparator()
-        add_action("Tags do nome", self.generate_from_filename,
-                   tip="Gerar tags a partir do nome do arquivo",
-                   icon="etiqueta")
-        add_action("Renomear", self.rename_batch,
-                   tip="Renomear arquivos a partir das tags, com prévia",
-                   icon="lapis")
-        add_action("Auto-numerar", self.auto_number,
-                   tip="Numerar as faixas 1..N na ordem da tabela",
-                   icon="numerar")
-        util_menu = QMenu("Utilitários", self)
-        self._register_icon(util_menu.menuAction(), "ajustes")
+        self.rename_action = add_action(
+            "Renomear", self.rename_batch,
+            tip="Renomear arquivos a partir das tags, com prévia",
+            icon="lapis")
+        # Menu Ferramentas: tudo que é secundário, sem roubar largura
+        # dos botões essenciais.
+        tools_menu = QMenu("Ferramentas", self)
+        self._register_icon(tools_menu.menuAction(), "ajustes")
+        tools_menu.addAction(make_action(
+            "Tags do nome do arquivo", self.generate_from_filename,
+            tip="Gerar tags a partir do nome do arquivo", icon="etiqueta"))
+        tools_menu.addAction(make_action(
+            "Auto-numerar faixas", self.auto_number,
+            tip="Numerar as faixas 1..N na ordem da tabela",
+            icon="numerar"))
+        tools_menu.addSeparator()
+        util_menu = tools_menu.addMenu("Utilitários de texto")
         for label, mode in [("MAIÚSCULAS", "maiusculas"),
                             ("minúsculas", "minusculas"),
                             ("Título De Cada Palavra", "titulo"),
@@ -785,24 +911,38 @@ class MainWindow(QMainWindow):
             self.find_replace)
         util_menu.addAction("Corrigir acentos quebrados (mojibake)").triggered.connect(
             self.fix_mojibake_all)
-        toolbar.addAction(util_menu.menuAction())
-        add_action("MusicBrainz", self.musicbrainz_search,
-                   tip="Buscar tags e capa na internet", icon="globo")
-        export_menu = QMenu("Exportar", self)
-        self._register_icon(export_menu.menuAction(), "exportar")
+        export_menu = tools_menu.addMenu("Exportar")
         export_menu.addAction("Playlist .m3u8…").triggered.connect(
             lambda: self.export("m3u8"))
         export_menu.addAction("Planilha CSV…").triggered.connect(
             lambda: self.export("csv"))
-        toolbar.addAction(export_menu.menuAction())
+        tools_menu.addSeparator()
+        id3_menu = tools_menu.addMenu("Versão ID3 ao salvar MP3")
+        self.id3_actions = []
+        for index, label in enumerate(
+                ("v2.3 (compatível)", "v2.4 (valores múltiplos)")):
+            act = id3_menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked((index == 1) == (self.id3_version == 4))
+            act.triggered.connect(
+                lambda _=False, i=index: self._id3_version_changed(i))
+            self.id3_actions.append(act)
+        toolbar.addAction(tools_menu.menuAction())
+        self.tools_action = tools_menu.menuAction()
+        self.musicbrainz_action = add_action(
+            "MusicBrainz", self.musicbrainz_search,
+            tip="Buscar tags e capa na internet", icon="globo")
         toolbar.addSeparator()
-        version_label = QLabel(" ID3: ")
-        toolbar.addWidget(version_label)
-        self.version_combo = QComboBox()
-        self.version_combo.addItems(["v2.3 (compatível)", "v2.4"])
-        self.version_combo.currentIndexChanged.connect(
-            lambda i: setattr(self, "id3_version", 3 if i == 0 else 4))
-        toolbar.addWidget(self.version_combo)
+        self.quality_action = add_action(
+            "Qualidade", self.verify_quality, "Ctrl+Shift+Q",
+            "Testador de mídia: conferir origem/qualidade das faixas "
+            "selecionadas (ou de todas): falso FLAC/320, clipping, "
+            "silêncio, tags com propaganda e duplicatas (Ctrl+Shift+Q)",
+            icon="escudo")
+        self.settings_action = add_action(
+            "Config.", self.open_settings, "Ctrl+,",
+            "Configurações: tema, ID3, pasta inicial, player e "
+            "verificador (Ctrl+,)", icon="engrenagem")
 
         # tabela
         self.table = QTableWidget(0, len(COLUMNS))
@@ -884,7 +1024,50 @@ class MainWindow(QMainWindow):
             button.setAutoRaise(True)
         self._update_actions()
 
+    # Dicas de preenchimento exibidas dentro dos campos.
+    _FIELD_HINTS = {
+        "original_date": "AAAA-MM-DD",
+        "bpm": "ex.: 128",
+        "isrc": "ex.: BRXXX2600001",
+        "musical_key": "ex.: 8A ou Am",
+        "language": "ex.: por",
+        "replaygain_track_gain": "ex.: -7.50 dB",
+        "replaygain_album_gain": "ex.: -8.25 dB",
+        "replaygain_track_peak": "ex.: 0.987654",
+        "replaygain_album_peak": "ex.: 0.999000",
+        "coletanea_codigo": "ex.: [AL26.1] A Forja",
+        "coletanea_periodo": "ex.: 2026-T1",
+        "oscar_medalhas": "ex.: Melhor Música — Prêmio Legítimo 2026; Top 20",
+    }
+
+    def _make_field_edit(self, name: str) -> QLineEdit:
+        edit = QLineEdit()
+        hint = self._FIELD_HINTS.get(name, "")
+        if name in MULTI_FIELDS:
+            hint = "Vários: separe com ;"
+        edit.setProperty("hint", hint)
+        edit.setPlaceholderText(hint)
+        edit.editingFinished.connect(
+            lambda n=name: self._editor_field_changed(n))
+        self.field_edits[name] = edit
+        return edit
+
+    def _field_form(self, names) -> QFormLayout:
+        form = QFormLayout()
+        form.setSpacing(8)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        for name in names:
+            form.addRow(FIELD_LABELS[name] + ":", self._make_field_edit(name))
+        return form
+
     def _build_editor(self) -> QWidget:
+        """Editor em abas: Básico, Avançado e Ano Letivo.
+
+        Básico é o de sempre (mais as estrelas); Avançado traz os campos
+        do mapeamento Picard/Rufin; Ano Letivo, os campos customizados
+        das coletâneas e do Prêmio Legítimo. A capa fica fora das abas,
+        sempre visível.
+        """
         box = QGroupBox("Editor de tags")
         layout = QVBoxLayout(box)
         layout.setSpacing(10)
@@ -893,31 +1076,71 @@ class MainWindow(QMainWindow):
         self.selection_label.setWordWrap(True)
         layout.addWidget(self.selection_label)
 
-        form = QFormLayout()
-        form.setSpacing(8)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         self.field_edits: dict[str, QLineEdit] = {}
-        for name in FIELDS:
-            if name == "lyrics":
-                continue
-            edit = QLineEdit()
-            edit.setPlaceholderText("<vários>" if False else "")
-            edit.editingFinished.connect(
-                lambda n=name: self._editor_field_changed(n))
-            self.field_edits[name] = edit
-            form.addRow(FIELD_LABELS[name] + ":", edit)
-        layout.addLayout(form)
+        self.editor_tabs = QTabWidget()
 
-        lyrics_label = QLabel("Letra:")
-        layout.addWidget(lyrics_label)
+        # ---- aba Básico
+        basic = QWidget()
+        basic_layout = QVBoxLayout(basic)
+        basic_layout.setSpacing(10)
+        basic_names = [n for n in BASIC_FIELDS
+                       if n not in ("lyrics", "rating")]
+        basic_layout.addLayout(self._build_rating_row())
+        basic_layout.addLayout(self._field_form(basic_names))
+        basic_layout.addWidget(QLabel("Letra:"))
         self.lyrics_edit = QPlainTextEdit()
         self.lyrics_edit.setMaximumHeight(70)
         self.lyrics_edit.setMinimumHeight(36)
-        layout.addWidget(self.lyrics_edit)
+        basic_layout.addWidget(self.lyrics_edit)
         apply_lyrics = QPushButton("Aplicar letra à seleção")
         self._register_icon(apply_lyrics, "confere", size=16)
         apply_lyrics.clicked.connect(self._apply_lyrics)
-        layout.addWidget(apply_lyrics)
+        basic_layout.addWidget(apply_lyrics)
+        basic_layout.addStretch()
+        self.editor_tabs.addTab(basic, "Básico")
+
+        # ---- aba Avançado
+        advanced = QWidget()
+        advanced_layout = QVBoxLayout(advanced)
+        advanced_layout.setSpacing(10)
+        advanced_names = [n for n in ADVANCED_FIELDS
+                          if n != "synced_lyrics"]
+        advanced_layout.addLayout(self._field_form(advanced_names))
+        advanced_layout.addWidget(QLabel("Letra sincronizada (LRC):"))
+        self.synced_lyrics_edit = QPlainTextEdit()
+        self.synced_lyrics_edit.setMaximumHeight(70)
+        self.synced_lyrics_edit.setMinimumHeight(36)
+        self.synced_lyrics_edit.setPlaceholderText(
+            "[00:12.50] verso sincronizado")
+        advanced_layout.addWidget(self.synced_lyrics_edit)
+        apply_synced = QPushButton("Aplicar letra sincronizada à seleção")
+        self._register_icon(apply_synced, "confere", size=16)
+        apply_synced.clicked.connect(self._apply_synced_lyrics)
+        advanced_layout.addWidget(apply_synced)
+        advanced_layout.addStretch()
+        self.editor_tabs.addTab(advanced, "Avançado")
+
+        # ---- aba Ano Letivo
+        project = QWidget()
+        project_layout = QVBoxLayout(project)
+        project_layout.setSpacing(10)
+        hint = QLabel(
+            "Estes são campos do Ano Letivo, o projeto pessoal do "
+            "criador do SonicTag: coletâneas trimestrais montadas desde "
+            "2007 (código AL), com o Prêmio Legítimo de fim de ano para "
+            "as músicas 5 estrelas. São opcionais, "
+            "ficam gravados dentro do arquivo e não atrapalham nenhum "
+            "outro programa. Se você só quer um editor de tags comum, "
+            "pode ocultar esta aba em Configurações. A avaliação em "
+            "estrelas fica na aba Básico e é lida pelo Rufin.")
+        hint.setObjectName("hintLabel")
+        hint.setWordWrap(True)
+        project_layout.addWidget(hint)
+        project_layout.addLayout(self._field_form(PROJECT_FIELDS))
+        project_layout.addStretch()
+        self.editor_tabs.addTab(project, "Ano Letivo")
+
+        layout.addWidget(self.editor_tabs)
 
         cover_group = QGroupBox("Capa do álbum")
         cover_layout = QVBoxLayout(cover_group)
@@ -946,6 +1169,69 @@ class MainWindow(QMainWindow):
         layout.addWidget(cover_group)
         layout.addStretch()
         return box
+
+    # ------------------------------------------------------------ estrelas
+    def _build_rating_row(self) -> QHBoxLayout:
+        """Seletor de 0–5 estrelas desenhadas (sem emoji).
+
+        Clicar numa estrela define a avaliação; clicar de novo na mesma
+        limpa. Gravada como FMPS_RATING + POPM, igual ao Rufin.
+        """
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        row.addWidget(QLabel("Avaliação:"))
+        self.star_buttons: list[QToolButton] = []
+        self._rating_value = 0
+        self._rating_several = False
+        for stars in range(1, 6):
+            button = QToolButton()
+            button.setObjectName("starButton")
+            button.setToolTip(f"{stars} estrela(s) — clique de novo para limpar")
+            button.setIconSize(QSize(22, 22))
+            button.clicked.connect(
+                lambda _checked=False, n=stars: self._rating_clicked(n))
+            self.star_buttons.append(button)
+            row.addWidget(button)
+        self.rating_label = QLabel("sem avaliação")
+        self.rating_label.setObjectName("hintLabel")
+        row.addWidget(self.rating_label)
+        row.addStretch()
+        self._refresh_star_icons()
+        return row
+
+    def _refresh_star_icons(self):
+        if not hasattr(self, "star_buttons"):
+            return
+        for index, button in enumerate(self.star_buttons, 1):
+            filled = index <= self._rating_value and not self._rating_several
+            palette = dict(self.palette)
+            if filled:
+                palette["icon"] = palette["icon_accent"]
+                icon = make_icon("estrela", palette)
+            else:
+                palette["icon"] = palette["faint"]
+                icon = make_icon("estrela-vazia", palette)
+            button.setIcon(icon)
+        if self._rating_several:
+            self.rating_label.setText("<vários>")
+        elif self._rating_value:
+            self.rating_label.setText(f"{self._rating_value} de 5")
+        else:
+            self.rating_label.setText("sem avaliação")
+
+    def _rating_clicked(self, stars: int):
+        selected = self.selected_tracks()
+        if not selected:
+            return
+        # Clicar na estrela atual limpa a avaliação.
+        new_value = "" if (not self._rating_several
+                           and self._rating_value == stars) else str(stars)
+        if all(t.tags["rating"] == new_value for t in selected):
+            return
+        self.push_undo()
+        for track in selected:
+            track.set_tag("rating", new_value)
+        self._refresh_table()
 
     def _build_player(self):
         """Monta só a barra do player.
@@ -1014,6 +1300,8 @@ class MainWindow(QMainWindow):
 
     def _find_external_player(self):
         override = os.environ.get("SONICTAG_PLAYER", "").strip()
+        if not override and self.app_settings.player != "automatico":
+            override = self.app_settings.player
         candidates = self._EXTERNAL_PLAYERS
         if override:
             candidates = tuple(c for c in candidates if c[0] == override) \
@@ -1130,8 +1418,18 @@ class MainWindow(QMainWindow):
         self._refresh_table()
 
     # ------------------------------------------------------------ abrir/salvar
+    def _initial_folder(self) -> str:
+        settings = self.app_settings
+        for candidate in (settings.pasta_inicial,
+                          settings.ultima_pasta
+                          if settings.lembrar_ultima_pasta else ""):
+            if candidate and Path(candidate).is_dir():
+                return candidate
+        return ""
+
     def open_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Abrir pasta de músicas")
+        folder = QFileDialog.getExistingDirectory(
+            self, "Abrir pasta de músicas", self._initial_folder())
         if not folder:
             return
         if any(t.dirty for t in self.tracks):
@@ -1140,6 +1438,9 @@ class MainWindow(QMainWindow):
                 "Há alterações não salvas. Abrir outra pasta e descartá-las?")
             if answer != QMessageBox.StandardButton.Yes:
                 return
+        if self.app_settings.lembrar_ultima_pasta:
+            self.app_settings.ultima_pasta = folder
+            save_settings(self.settings_store, self.app_settings)
         self.statusBar().showMessage(f"Carregando {folder}…")
         self.progress.setVisible(True)
         self._worker = LoadWorker(Path(folder), recursive=True)
@@ -1202,8 +1503,12 @@ class MainWindow(QMainWindow):
             self.selection_label.setText("Nenhuma faixa selecionada")
             for edit in self.field_edits.values():
                 edit.setText("")
-                edit.setPlaceholderText("")
+                edit.setPlaceholderText(edit.property("hint") or "")
             self.lyrics_edit.setPlainText("")
+            self.synced_lyrics_edit.setPlainText("")
+            self._rating_value = 0
+            self._rating_several = False
+            self._refresh_star_icons()
             self._show_cover(None)
             return
         self.selection_label.setText(
@@ -1213,15 +1518,21 @@ class MainWindow(QMainWindow):
             values = {t.tags[name] for t in selected}
             if len(values) == 1:
                 edit.setText(values.pop())
-                edit.setPlaceholderText("")
+                edit.setPlaceholderText(edit.property("hint") or "")
             else:
                 edit.setText("")
                 edit.setPlaceholderText("<vários>")
-        lyrics_values = {t.tags["lyrics"] for t in selected}
-        self.lyrics_edit.setPlainText(
-            lyrics_values.pop() if len(lyrics_values) == 1 else "")
-        self.lyrics_edit.setPlaceholderText(
-            "" if len(lyrics_values) <= 1 else "<vários>")
+        for name, widget in (("lyrics", self.lyrics_edit),
+                             ("synced_lyrics", self.synced_lyrics_edit)):
+            values = {t.tags[name] for t in selected}
+            widget.setPlainText(values.pop() if len(values) == 1 else "")
+            widget.setPlaceholderText(
+                "" if len(values) <= 1 else "<vários>")
+        ratings = {t.tags["rating"] for t in selected}
+        self._rating_several = len(ratings) > 1
+        self._rating_value = (core._parse_stars(ratings.pop())
+                              if len(ratings) == 1 else 0)
+        self._refresh_star_icons()
         covers = {t.cover for t in selected}
         self._show_cover(selected[0] if len(covers) == 1 else None,
                          several=len(covers) > 1)
@@ -1241,13 +1552,21 @@ class MainWindow(QMainWindow):
         self._refresh_table()
 
     def _apply_lyrics(self):
+        self._apply_text_field("lyrics", self.lyrics_edit)
+
+    def _apply_synced_lyrics(self):
+        self._apply_text_field("synced_lyrics", self.synced_lyrics_edit)
+
+    def _apply_text_field(self, name: str, widget):
         selected = self.selected_tracks()
         if not selected:
             return
-        value = self.lyrics_edit.toPlainText()
+        value = widget.toPlainText()
+        if all(t.tags[name] == value for t in selected):
+            return
         self.push_undo()
         for track in selected:
-            track.set_tag("lyrics", value)
+            track.set_tag(name, value)
         self._refresh_table()
 
     def move_rows(self, delta: int):
@@ -1529,6 +1848,8 @@ class MainWindow(QMainWindow):
             for name in ("artist", "album", "year"):
                 if result.get(name):
                     track.set_tag(name, result[name])
+            if result.get("release_id"):
+                track.set_tag("mb_release_id", result["release_id"])
             if cover:
                 track.cover, track.cover_mime = cover
                 track.refresh_dirty()
@@ -1537,6 +1858,9 @@ class MainWindow(QMainWindow):
                 selected[0].set_tag("title", result["title"])
             if result.get("track"):
                 selected[0].set_tag("track", result["track"])
+            if result.get("recording_id"):
+                selected[0].set_tag("mb_recording_id",
+                                    result["recording_id"])
         elif result.get("tracks"):
             # Álbum inteiro: casa cada faixa selecionada com a lista do
             # MusicBrainz pelo número já presente na tag; sem número,
@@ -1741,6 +2065,75 @@ class MainWindow(QMainWindow):
             index = 0
         self._play_track(visual[index])
 
+    # ------------------------------------------------------------ configurações
+    def _sync_id3_actions(self):
+        for index, act in enumerate(getattr(self, "id3_actions", [])):
+            act.blockSignals(True)
+            act.setChecked((index == 1) == (self.id3_version == 4))
+            act.blockSignals(False)
+
+    def _id3_version_changed(self, index: int):
+        self.id3_version = 4 if index == 1 else 3
+        self.app_settings.id3_versao = self.id3_version
+        save_settings(self.settings_store, self.app_settings)
+        self._sync_id3_actions()
+
+    def open_settings(self):
+        dialog = SettingsDialog(self, self.app_settings)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.app_settings = dialog.values()
+        save_settings(self.settings_store, self.app_settings)
+        # Aplica de verdade, na hora:
+        self.apply_theme(self.app_settings.tema, save=False)
+        self.id3_version = self.app_settings.id3_versao
+        self._sync_id3_actions()
+        self._apply_project_tab_visibility()
+        self.statusBar().showMessage("Configurações salvas e aplicadas.")
+
+    def _apply_project_tab_visibility(self):
+        """Mostra/oculta a aba Ano Letivo conforme as Configurações."""
+        show = self.app_settings.mostrar_aba_projeto
+        for index in range(self.editor_tabs.count()):
+            if self.editor_tabs.tabText(index) == "Ano Letivo":
+                self.editor_tabs.setTabVisible(index, show)
+                if not show and self.editor_tabs.currentIndex() == index:
+                    self.editor_tabs.setCurrentIndex(0)
+                break
+
+    # ------------------------------------------------------------ verificador
+    def verify_quality(self):
+        targets = self.selected_tracks() or self.visual_tracks()
+        if not targets:
+            QMessageBox.information(
+                self, "Verificar qualidade",
+                "Abra uma pasta de músicas primeiro. Depois selecione as "
+                "faixas que quer conferir (sem seleção, confiro todas).")
+            return
+        options = quality.QualityOptions.from_settings(self.app_settings)
+        self.quality_action.setEnabled(False)
+        self.progress.setVisible(True)
+        self.progress.setMaximum(len(targets))
+        self.progress.setValue(0)
+        self.statusBar().showMessage(
+            f"Verificando a qualidade de {len(targets)} faixa(s)…")
+        self._quality_worker = QualityWorker(targets, options)
+        self._quality_worker.progress.connect(
+            lambda done, _total: self.progress.setValue(done))
+        self._quality_worker.done.connect(self._quality_done)
+        self._quality_worker.start()
+
+    def _quality_done(self, reports):
+        self.progress.setVisible(False)
+        self.quality_action.setEnabled(True)
+        counts = {v: sum(1 for r in reports if r.verdict == v)
+                  for v in ("aprovado", "suspeito", "reprovado")}
+        self.statusBar().showMessage(
+            f"Verificação pronta: {counts['aprovado']} aprovada(s), "
+            f"{counts['suspeito']} suspeita(s), "
+            f"{counts['reprovado']} reprovada(s).")
+        QualityReportDialog(self, reports).exec()
+
     # ------------------------------------------------------------ fechar
     def closeEvent(self, event):
         dirty = sum(1 for t in self.tracks if t.dirty)
@@ -1768,6 +2161,319 @@ class MainWindow(QMainWindow):
             settings.setValue("janela/x", self.x())
             settings.setValue("janela/y", self.y())
         event.accept()
+
+
+class QualityWorker(QThread):
+    """Análise de qualidade fora da thread da interface: decodificar e
+    analisar espectro leva ~0,5 s por faixa e não pode travar a tela."""
+    progress = pyqtSignal(int, int)
+    done = pyqtSignal(list)
+
+    def __init__(self, tracks, options):
+        super().__init__()
+        self.tracks = list(tracks)
+        self.options = options
+
+    def run(self):
+        by_path = {str(t.path): t for t in self.tracks}
+        reports = quality.analyze_many(
+            [t.path for t in self.tracks], self.options,
+            tracks_by_path=by_path,
+            progress=lambda done, total: self.progress.emit(done, total))
+        self.done.emit(reports)
+
+
+_VERDICT_STYLE = {
+    "aprovado": ("APROVADO", "#2e7d32", "#e8f5e9"),
+    "suspeito": ("SUSPEITO", "#b26a00", "#fff3e0"),
+    "reprovado": ("REPROVADO", "#b71c1c", "#ffebee"),
+}
+
+
+def fit_dialog_to_screen(dialog, parent, width, height):
+    """Tamanho do diálogo limitado à área útil da tela (sem barra de
+    tarefas), centrado no pai. Correção de 26/12/2026: Configurações
+    abria maior que a área útil e cortava conteúdo/botões."""
+    screen = None
+    if parent is not None:
+        handle = parent.windowHandle()
+        if handle is not None:
+            screen = handle.screen()
+    if screen is None:
+        screen = QApplication.primaryScreen()
+    if screen is None:
+        dialog.resize(width, height)
+        return
+    geo = screen.availableGeometry()
+    width = max(360, min(width, int(geo.width() * 0.94)))
+    height = max(320, min(height, int(geo.height() * 0.94)))
+    dialog.resize(width, height)
+    if parent is not None and parent.isVisible():
+        center = parent.frameGeometry().center()
+        x = center.x() - width // 2
+        y = center.y() - height // 2
+    else:
+        x = geo.x() + (geo.width() - width) // 2
+        y = geo.y() + (geo.height() - height) // 2
+    x = max(geo.x(), min(x, geo.x() + geo.width() - width))
+    y = max(geo.y(), min(y, geo.y() + geo.height() - height))
+    dialog.move(x, y)
+
+
+class QualityReportDialog(QDialog):
+    """Relatório do verificador: selo colorido por faixa e detalhes."""
+
+    def __init__(self, parent, reports):
+        super().__init__(parent)
+        self.setWindowTitle("Verificação de qualidade — testador de mídia")
+        self.setMinimumSize(560, 380)
+        fit_dialog_to_screen(self, parent, 980, 560)
+        self.reports = reports
+        layout = QVBoxLayout(self)
+        counts = {v: sum(1 for r in reports if r.verdict == v)
+                  for v in ("aprovado", "suspeito", "reprovado")}
+        intro = QLabel(
+            f"{len(reports)} faixa(s): {counts['aprovado']} aprovada(s), "
+            f"{counts['suspeito']} suspeita(s), "
+            f"{counts['reprovado']} reprovada(s). "
+            "Clique numa linha para ver os detalhes. O selo é uma "
+            "estimativa pela assinatura do áudio — quem decide é você.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        self.table = QTableWidget(len(reports), 7)
+        self.table.setHorizontalHeaderLabels(
+            ["Arquivo", "Selo", "Formato", "Bitrate", "Corte",
+             "Origem provável", "Observação"])
+        self.table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        for row, report in enumerate(reports):
+            label, fg, bg = _VERDICT_STYLE[report.verdict]
+            cells = [
+                report.path.name, label, report.fmt or "?",
+                f"{report.bitrate_kbps} kbps" if report.bitrate_kbps else "—",
+                (f"~{report.cutoff_hz / 1000:.1f} kHz"
+                 if report.cutoff_hz else "—"),
+                report.estimated_origin or "—", report.summary,
+            ]
+            for col, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                if col == 1:
+                    item.setBackground(QColor(bg))
+                    item.setForeground(QColor(fg))
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.table.setItem(row, col, item)
+        for col, width in enumerate([172, 108, 80, 88, 94, 168, 220]):
+            self.table.setColumnWidth(col, width)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.itemSelectionChanged.connect(self._show_detail)
+        layout.addWidget(self.table, 1)
+        self.detail = QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        self.detail.setMaximumHeight(150)
+        layout.addWidget(self.detail)
+        buttons = QHBoxLayout()
+        copy_btn = QPushButton("Copiar relatório")
+        palette = getattr(parent, "palette", THEMES["escuro"])
+        copy_btn.setIcon(make_icon("etiqueta", palette))
+        copy_btn.setIconSize(QSize(16, 16))
+        copy_btn.clicked.connect(self._copy_report)
+        buttons.addWidget(copy_btn)
+        buttons.addStretch()
+        close_btn = QPushButton("Fechar")
+        close_btn.clicked.connect(self.accept)
+        buttons.addWidget(close_btn)
+        layout.addLayout(buttons)
+        if reports:
+            self.table.selectRow(0)
+
+    def _show_detail(self):
+        row = self.table.currentRow()
+        if 0 <= row < len(self.reports):
+            self.detail.setPlainText(self.reports[row].detail_text())
+
+    def _copy_report(self):
+        text = "\n\n".join(r.detail_text() for r in self.reports)
+        QApplication.clipboard().setText(text)
+
+
+class SettingsDialog(QDialog):
+    """Configurações do app: tema, ID3, pasta, player, verificador, sobre."""
+
+    def __init__(self, parent, settings: AppSettings):
+        super().__init__(parent)
+        self.setWindowTitle("Configurações")
+        self.setMinimumSize(420, 400)
+        fit_dialog_to_screen(self, parent, 580, 680)
+        self._settings = AppSettings.from_dict(settings.to_dict())
+        palette = getattr(parent, "palette", THEMES["escuro"])
+        outer = QVBoxLayout(self)
+        # Conteúdo rolável + botões fixos embaixo: em tela pequena ou
+        # com fonte maior, nada fica cortado e Salvar/Cancelar estão
+        # sempre visíveis (correção de 26/12/2026).
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+        self.scroll_area = scroll
+
+        def shrink_combo(combo):
+            # Combo não pode impor a largura do item mais longo à
+            # janela (era o que estourava os 560px).
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.
+                AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(16)
+            return combo
+
+        geral = QGroupBox("Geral")
+        form = QFormLayout(geral)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.theme_combo = shrink_combo(QComboBox())
+        self.theme_combo.addItems(["Automático (sistema)", "Claro", "Escuro"])
+        for index, icon_name in enumerate(("automatico", "sol", "lua")):
+            self.theme_combo.setItemIcon(index, make_icon(icon_name, palette))
+        self.theme_combo.setCurrentIndex(
+            ("automatico", "claro", "escuro").index(self._settings.tema))
+        form.addRow("Tema:", self.theme_combo)
+        self.id3_combo = shrink_combo(QComboBox())
+        self.id3_combo.addItems(
+            ["v2.3 (compatível com aparelhos antigos)",
+             "v2.4 (valores múltiplos, igual ao Rufin)"])
+        self.id3_combo.setCurrentIndex(
+            1 if self._settings.id3_versao == 4 else 0)
+        form.addRow("Versão ID3 ao salvar MP3:", self.id3_combo)
+        self.player_combo = shrink_combo(QComboBox())
+        self.player_combo.addItems(
+            ["Automático (ffplay, mpv ou VLC)", "ffplay", "mpv", "VLC"])
+        self.player_combo.setCurrentIndex(
+            ("automatico", "ffplay", "mpv", "vlc").index(
+                self._settings.player))
+        form.addRow("Player externo:", self.player_combo)
+        self.language_combo = shrink_combo(QComboBox())
+        self.language_combo.addItems(["Português (Brasil)"])
+        self.language_combo.setEnabled(False)
+        self.language_combo.setToolTip(
+            "Por enquanto o SonicTag fala só português.")
+        form.addRow("Idioma:", self.language_combo)
+        self.project_check = QCheckBox("Mostrar a aba Ano Letivo")
+        self.project_check.setChecked(self._settings.mostrar_aba_projeto)
+        self.project_check.setToolTip(
+            "Campos do Ano Letivo, projeto pessoal do criador do "
+            "SonicTag, opcionais "
+            "e gravados no arquivo. Desligue se só quer um editor de "
+            "tags comum — nada é apagado dos arquivos.")
+        form.addRow("", self.project_check)
+        project_hint = QLabel(
+            "Coletâneas e Prêmio Legítimo: campos do projeto pessoal "
+            "do criador, opcionais e gravados no arquivo.")
+        project_hint.setWordWrap(True)
+        project_hint.setObjectName("hintLabel")
+        form.addRow("", project_hint)
+        layout.addWidget(geral)
+
+        pastas = QGroupBox("Pastas")
+        pastas_layout = QVBoxLayout(pastas)
+        row = QHBoxLayout()
+        self.folder_edit = QLineEdit(self._settings.pasta_inicial)
+        self.folder_edit.setPlaceholderText(
+            "Pasta inicial ao abrir (vazio = última usada)")
+        browse = QPushButton("Escolher…")
+        browse.setIcon(make_icon("pasta", palette))
+        browse.setIconSize(QSize(16, 16))
+        browse.clicked.connect(self._browse_folder)
+        row.addWidget(self.folder_edit, 1)
+        row.addWidget(browse)
+        pastas_layout.addLayout(row)
+        self.remember_check = QCheckBox(
+            "Lembrar a última pasta aberta")
+        self.remember_check.setChecked(self._settings.lembrar_ultima_pasta)
+        pastas_layout.addWidget(self.remember_check)
+        layout.addWidget(pastas)
+
+        verificador = QGroupBox("Verificador de qualidade")
+        vform = QFormLayout(verificador)
+        vform.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.rigor_combo = shrink_combo(QComboBox())
+        self.rigor_combo.addItems(
+            ["Rigoroso (só origem completa passa)",
+             "Equilibrado (recomendado)",
+             "Tolerante (só reprova o escancarado)"])
+        self.rigor_combo.setCurrentIndex(
+            ("rigoroso", "equilibrado", "tolerante").index(
+                self._settings.verificador_rigor))
+        vform.addRow("Rigor:", self.rigor_combo)
+        self.silence_spin = QDoubleSpinBox()
+        self.silence_spin.setRange(0.5, 30.0)
+        self.silence_spin.setSingleStep(0.5)
+        self.silence_spin.setSuffix(" s")
+        self.silence_spin.setValue(self._settings.verificador_silencio_max_s)
+        vform.addRow("Silêncio nas pontas acima de:", self.silence_spin)
+        self.cover_spin = QSpinBox()
+        self.cover_spin.setRange(0, 3000)
+        self.cover_spin.setSingleStep(50)
+        self.cover_spin.setSuffix(" px")
+        self.cover_spin.setValue(self._settings.verificador_capa_min_px)
+        vform.addRow("Capa menor que (0 = não conferir):", self.cover_spin)
+        layout.addWidget(verificador)
+
+        from . import __version__
+        sobre = QGroupBox("Sobre")
+        sobre_layout = QVBoxLayout(sobre)
+        sobre_label = QLabel(
+            f"SonicTag Studio {__version__} — editor de tags de música "
+            "para Linux, inspirado no TagScanner.")
+        sobre_label.setWordWrap(True)
+        sobre_layout.addWidget(sobre_label)
+        link = QLabel(
+            '<a href="https://github.com/colomboer30/sonictag-studio">'
+            "github.com/colomboer30/sonictag-studio</a>")
+        link.setOpenExternalLinks(True)
+        sobre_layout.addWidget(link)
+        layout.addWidget(sobre)
+        layout.addStretch()
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Save).setText("Salvar")
+        buttons.button(
+            QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        self.buttons = buttons
+        outer.addWidget(buttons)
+
+    def _browse_folder(self):
+        folder = QFileDialog.getExistingDirectory(
+            self, "Pasta inicial", self.folder_edit.text())
+        if folder:
+            self.folder_edit.setText(folder)
+
+    def values(self) -> AppSettings:
+        settings = self._settings
+        settings.tema = ("automatico", "claro", "escuro")[
+            self.theme_combo.currentIndex()]
+        settings.id3_versao = 4 if self.id3_combo.currentIndex() == 1 else 3
+        settings.player = ("automatico", "ffplay", "mpv", "vlc")[
+            self.player_combo.currentIndex()]
+        settings.mostrar_aba_projeto = self.project_check.isChecked()
+        settings.pasta_inicial = self.folder_edit.text().strip()
+        settings.lembrar_ultima_pasta = self.remember_check.isChecked()
+        settings.verificador_rigor = (
+            "rigoroso", "equilibrado", "tolerante")[
+                self.rigor_combo.currentIndex()]
+        settings.verificador_silencio_max_s = self.silence_spin.value()
+        settings.verificador_capa_min_px = self.cover_spin.value()
+        return settings.normalized()
 
 
 class MaskDialog(QDialog):

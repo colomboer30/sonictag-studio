@@ -162,7 +162,8 @@ def test_icones_desenhados_mudam_de_cor_com_o_tema(window):
     # Sem emoji: ações da toolbar têm texto limpo e ícone desenhado,
     # cuja cor muda no hover/ativo (âmbar) e acompanha o tema.
     textos = [a.text() for a in window.findChildren(type(window.save_action))]
-    assert "Salvar" in textos and "Abrir pasta" in textos
+    assert "Salvar" in textos and "Abrir" in textos
+    assert "Qualidade" in textos and "Config." in textos
     assert all(all(ord(c) < 0x2100 for c in t) for t in textos)
     assert not window.save_action.icon().isNull()
     for tema in ("escuro", "claro"):
@@ -201,3 +202,44 @@ def test_icone_do_botao_fica_ambar_no_hover(window):
     window.eventFilter(window.up_btn, QEvent(QEvent.Type.Leave))
     assert THEMES["claro"]["icon"] in _cores_do_icone(
         window.up_btn.icon(), QIcon.Mode.Normal)
+
+
+def test_editor_expandido_abas_campos_e_estrelas(window, qapp, tmp_path):
+    # v1.1: editor em abas Básico/Avançado/Ano Letivo, com todos os campos
+    # canônicos e seletor de estrelas desenhado (sem emoji).
+    from sonictag.core import ALL_FIELDS
+
+    abas = [window.editor_tabs.tabText(i)
+            for i in range(window.editor_tabs.count())]
+    assert abas == ["Básico", "Avançado", "Ano Letivo"]
+    # Todo campo de linha está no editor; letra/letra sincronizada e
+    # estrelas têm widgets próprios.
+    esperados = set(ALL_FIELDS) - {"lyrics", "synced_lyrics", "rating"}
+    assert set(window.field_edits) == esperados
+    assert len(window.star_buttons) == 5
+    assert all(b.text() == "" for b in window.star_buttons)
+
+    # Selecionar uma faixa sincroniza campos e estrelas; clicar numa
+    # estrela marca a faixa como alterada, clicar de novo limpa.
+    track = Track(path=tmp_path / "musica.mp3")
+    track.set_tag("title", "Teste")
+    track.set_tag("rating", "4")
+    track.set_tag("coletanea_codigo", "[AL26.1] A Forja")
+    track.mark_saved()
+    window.tracks = [track]
+    window.table.setRowCount(0)
+    window._refresh_table(keep_selection=False)
+    window.table.selectRow(0)
+    qapp.processEvents()
+    assert window.field_edits["title"].text() == "Teste"
+    assert window.field_edits["coletanea_codigo"].text() == "[AL26.1] A Forja"
+    assert window._rating_value == 4
+    assert window.rating_label.text() == "4 de 5"
+    window._rating_clicked(4)  # mesma estrela: limpa
+    assert track.tags["rating"] == ""
+    assert track.dirty
+    window._rating_clicked(5)
+    assert track.tags["rating"] == "5"
+    # Janela continua cabendo na tela com o editor expandido.
+    assert window.minimumSizeHint().height() < 500
+    track.mark_saved()  # senão o fechamento pede confirmação e trava

@@ -1,3 +1,43 @@
+sonictag-studio (1.1.0-1) unstable; urgency=medium
+
+  * Editor de tags expandido em abas (Básico, Avançado e Ano Letivo),
+    com camada canônica de 48 campos compatível com o editor do Rufin
+    e com o mapeamento do MusicBrainz Picard: ISRC, BPM, tonalidade,
+    agrupamento, humor, gravadora, catálogo, código de barras,
+    tipo/país de lançamento, data original, nomes de ordenação, IDs
+    do MusicBrainz, ReplayGain, idioma, arranjador, produtor,
+    letrista, maestro, editora, copyright, codificador, subtítulo e
+    letra sincronizada (LRC/SYLT).
+  * Avaliação em estrelas (0-5) gravada como FMPS_RATING e POPM no
+    ID3, igual ao Rufin; valores múltiplos (artista, gênero, compositor
+    etc.) separados por "; " e gravados como valores múltiplos de
+    verdade.
+  * Aba Ano Letivo, o projeto pessoal do criador (coletâneas
+    trimestrais desde 2007, código AL, e Prêmio Legítimo de fim de
+    ano): código da coletânea, trimestre/período e medalhas do
+    Prêmio Legítimo como tags customizadas dentro do arquivo, com
+    texto explicativo na própria aba e no README. A aba pode ser
+    mostrada/ocultada nas Configurações; ligada por padrão, e
+    ocultar não apaga nada dos arquivos.
+  * Verificador de qualidade (Ctrl+Shift+Q): selo aprovado/suspeito/
+    reprovado por faixa, com análise espectral do corte de frequências
+    altas (falso FLAC e falso 320 de conversor), formato/bitrate reais,
+    clipping, silêncio/corte nas pontas, tags com propaganda de site,
+    capa com resolução baixa e duplicatas. Análise em segundo plano,
+    decodificação via ffmpeg isolado, com aviso se ele faltar.
+  * Tela de Configurações (Ctrl+,): tema, versão ID3 padrão, pasta
+    inicial e lembrar a última pasta, player externo preferido, rigor
+    e limiares do verificador, mostrar/ocultar a aba Ano Letivo,
+    idioma e sobre. Persistido e aplicado na hora.
+  * Ao salvar, só os campos alterados são reescritos: tags de outros
+    programas nunca são apagadas.
+  * Correção de interface (26/12/2026): barra de ferramentas enxuta e
+    adaptativa — Qualidade e Config. sempre visíveis, secundários no
+    menu Ferramentas; Configurações com rolagem e botões fixos,
+    limitada à área útil da tela; relatório do verificador idem.
+
+ -- Estêvão Lourenço <280427853+colomboer30@users.noreply.github.com>  Fri, 25 Dec 2026 22:50:47 +0000
+
 sonictag-studio (1.0.0-1) unstable; urgency=medium
 
   * Primeira versão pública empacotada como .deb.

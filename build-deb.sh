@@ -15,7 +15,8 @@ echo "== SonicTag Studio $VERSAO: gerando $PACOTE =="
 # Código do app (sem venv: as dependências vêm dos pacotes do sistema)
 install -d "$RAIZ/usr/lib/sonictag-studio/sonictag"
 install -m 0644 sonictag/__init__.py sonictag/__main__.py \
-    sonictag/app.py sonictag/core.py \
+    sonictag/app.py sonictag/core.py sonictag/quality.py \
+    sonictag/settings.py \
     "$RAIZ/usr/lib/sonictag-studio/sonictag/"
 install -m 0644 sonictag.svg "$RAIZ/usr/lib/sonictag-studio/sonictag.svg"
 

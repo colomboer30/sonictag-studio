@@ -1,6 +1,25 @@
 """Núcleo do SonicTag Studio: leitura/escrita de tags, máscaras e utilitários.
 
 Sem dependência de interface gráfica — tudo aqui é testável isoladamente.
+
+Camada canônica de campos (v1.1): cada campo do editor tem um nome interno
+único e um mapeamento para cada formato de arquivo, seguindo as convenções
+de fato do MusicBrainz Picard e do Rufin (que usa a biblioteca lofty):
+
+- MP3/WAV: ID3v2 (frames oficiais; TXXX para campos customizados e IDs do
+  MusicBrainz, UFID para o MusicBrainz Track ID, POPM + TXXX:FMPS_RATING
+  para a avaliação em estrelas, SYLT para letra sincronizada);
+- FLAC/Ogg/Opus: Vorbis Comments (chaves maiúsculas; FMPS_RATING para as
+  estrelas, como o Rufin grava);
+- M4A/MP4: átomos MP4 (átomos livres ----:com.apple.iTunes:... para os
+  campos sem átomo oficial, como o Picard faz; ----:com.sonictag:... para
+  os campos do projeto);
+- WMA: atributos ASF (WM/...), com campos customizados quando não há
+  atributo oficial.
+
+Regra de ouro: ao salvar, só os campos alterados desde a leitura são
+reescritos. Tag desconhecida — de outro programa, campo exótico, comentário
+em outro idioma, foto que não é a capa — nunca é apagada.
 """
 from __future__ import annotations
 
@@ -20,7 +39,9 @@ import mutagen
 from mutagen.asf import ASF, ASFByteArrayAttribute, ASFUnicodeAttribute
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import (
-    APIC, COMM, ID3, TALB, TCOM, TCON, TIT2, TPE1, TPE2, TPOS, TRCK, TYER, USLT,
+    APIC, COMM, ID3, POPM, SYLT, TALB, TBPM, TCOM, TCON, TCOP, TDOR, TDRC,
+    TENC, TEXT, TIT1, TIT2, TIT3, TKEY, TLAN, TMOO, TPOS, TPUB, TPE1, TPE2,
+    TPE3, TIPL, TRCK, TSOP, TSO2, TSOA, TSOT, TSRC, TXXX, TYER, UFID, USLT,
 )
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, MP4Cover
@@ -29,17 +50,169 @@ from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 from mutagen.wave import WAVE
 
-FIELDS = [
-    "title", "artist", "album", "album_artist", "year", "track",
-    "disc", "genre", "composer", "comment", "lyrics",
-]
-FIELD_LABELS = {
-    "title": "Título", "artist": "Artista", "album": "Álbum",
-    "album_artist": "Artista do álbum", "year": "Ano", "track": "Faixa",
-    "disc": "Disco", "genre": "Gênero", "composer": "Compositor",
-    "comment": "Comentário", "lyrics": "Letra",
+# ---------------------------------------------------------- campos canônicos
+# Cada campo: (rótulo, seção, múltiplo, ID3, Vorbis, MP4, ASF)
+# - múltiplo: vários valores, exibidos separados por "; " (como o Rufin) e
+#   gravados como valores múltiplos de verdade (ID3v2.4 / Vorbis repetido).
+# - ID3: frame oficial ("TIT2"), "TXXX:<descrição>", "TIPL:<papel>" ou
+#   "UFID". None = tratamento especial (faixa, ano, comentário, letra,
+#   estrelas, letra sincronizada).
+# - Vorbis: chave principal ou tupla (principal, *apelidos de leitura).
+# - MP4: átomo oficial ou átomo livre "----:com.apple.iTunes:<nome>".
+# - ASF: atributo WM/... ou campo customizado.
+_IT = "----:com.apple.iTunes:"
+_ST = "----:com.sonictag:"
+
+_FIELD_SPECS = {
+    # ---- básico (universais) ----
+    "title": ("Título", "basico", False, "TIT2", "TITLE", "©nam", "Title"),
+    "artist": ("Artista", "basico", True, "TPE1", "ARTIST", "©ART", "Author"),
+    "album": ("Álbum", "basico", False, "TALB", "ALBUM", "©alb", "WM/AlbumTitle"),
+    "album_artist": ("Artista do álbum", "basico", True, "TPE2",
+                     ("ALBUMARTIST", "ALBUM ARTIST"), "aART", "WM/AlbumArtist"),
+    "year": ("Ano", "basico", False, None, ("DATE", "YEAR"), "©day", "WM/Year"),
+    "track": ("Faixa", "basico", False, "TRCK", "TRACKNUMBER", "trkn",
+              "WM/TrackNumber"),
+    "disc": ("Disco", "basico", False, "TPOS", "DISCNUMBER", "disk",
+             "WM/PartOfSet"),
+    "genre": ("Gênero", "basico", True, "TCON", "GENRE", "©gen", "WM/Genre"),
+    "composer": ("Compositor", "basico", True, "TCOM", "COMPOSER", "©wrt",
+                 "WM/Composer"),
+    "rating": ("Avaliação (estrelas)", "basico", False, None, "FMPS_RATING",
+               _IT + "FMPS_RATING", "WM/SharedUserRating"),
+    "comment": ("Comentário", "basico", False, None, ("COMMENT", "DESCRIPTION"),
+                "©cmt", "Description"),
+    "lyrics": ("Letra", "basico", False, None, ("LYRICS", "UNSYNCEDLYRICS"),
+               "©lyr", "WM/Lyrics"),
+    # ---- avançado ----
+    "subtitle": ("Subtítulo/versão", "avancado", False, "TIT3", "SUBTITLE",
+                 _IT + "SUBTITLE", "WM/SubTitle"),
+    "isrc": ("ISRC", "avancado", False, "TSRC", "ISRC", _IT + "ISRC", "WM/ISRC"),
+    "bpm": ("BPM", "avancado", False, "TBPM", "BPM", "tmpo",
+            "WM/BeatsPerMinute"),
+    "musical_key": ("Tonalidade", "avancado", False, "TKEY",
+                    ("INITIALKEY", "KEY"), _IT + "initialkey",
+                    "WM/InitialKey"),
+    "grouping": ("Agrupamento", "avancado", False, "TIT1", "GROUPING", "©grp",
+                 "WM/ContentGroupDescription"),
+    "mood": ("Humor", "avancado", False, "TMOO", "MOOD", _IT + "MOOD",
+             "WM/Mood"),
+    "label": ("Gravadora", "avancado", False, "TXXX:LABEL", "LABEL",
+              _IT + "LABEL", "WM/Publisher"),
+    "catalog_number": ("Nº de catálogo", "avancado", False,
+                       "TXXX:CATALOGNUMBER", ("CATALOGNUMBER", "CATALOG"),
+                       _IT + "CATALOGNUMBER", "WM/CatalogNumber"),
+    "barcode": ("Código de barras", "avancado", False, "TXXX:BARCODE",
+                "BARCODE", _IT + "BARCODE", "WM/Barcode"),
+    "release_type": ("Tipo de lançamento", "avancado", False,
+                     "TXXX:MusicBrainz Album Type",
+                     ("RELEASETYPE", "MUSICBRAINZ_ALBUMTYPE"),
+                     _IT + "MusicBrainz Album Type",
+                     "WM/MusicBrainzAlbumType"),
+    "release_country": ("País de lançamento", "avancado", False,
+                        "TXXX:MusicBrainz Album Release Country",
+                        ("RELEASECOUNTRY", "MUSICBRAINZ_ALBUMRELEASECOUNTRY"),
+                        _IT + "MusicBrainz Album Release Country",
+                        "WM/MusicBrainzAlbumReleaseCountry"),
+    "original_date": ("Data original", "avancado", False, "TDOR",
+                      ("ORIGINALDATE", "ORIGINALYEAR"),
+                      _IT + "ORIGINALDATE", "WM/OriginalReleaseYear"),
+    "artist_sort": ("Artista (ordenação)", "avancado", False, "TSOP",
+                    "ARTISTSORT", "soar", "WM/ArtistSortOrder"),
+    "album_artist_sort": ("Artista do álbum (ordenação)", "avancado", False,
+                          "TSO2", "ALBUMARTISTSORT", "soaa",
+                          "WM/AlbumArtistSortOrder"),
+    "album_sort": ("Álbum (ordenação)", "avancado", False, "TSOA",
+                   "ALBUMSORT", "soal", "WM/AlbumSortOrder"),
+    "title_sort": ("Título (ordenação)", "avancado", False, "TSOT",
+                   "TITLESORT", "sonm", "WM/TitleSortOrder"),
+    "mb_recording_id": ("MusicBrainz Recording ID", "avancado", False, "UFID",
+                        "MUSICBRAINZ_TRACKID",
+                        _IT + "MusicBrainz Track Id",
+                        "WM/MusicBrainzTrackID"),
+    "mb_release_id": ("MusicBrainz Release ID", "avancado", False,
+                      "TXXX:MusicBrainz Album Id", "MUSICBRAINZ_ALBUMID",
+                      _IT + "MusicBrainz Album Id",
+                      "WM/MusicBrainzAlbumID"),
+    "mb_artist_id": ("MusicBrainz Artist ID", "avancado", False,
+                     "TXXX:MusicBrainz Artist Id", "MUSICBRAINZ_ARTISTID",
+                     _IT + "MusicBrainz Artist Id",
+                     "WM/MusicBrainzArtistID"),
+    "mb_release_group_id": ("MusicBrainz Release Group ID", "avancado", False,
+                            "TXXX:MusicBrainz Release Group Id",
+                            "MUSICBRAINZ_RELEASEGROUPID",
+                            _IT + "MusicBrainz Release Group Id",
+                            "WM/MusicBrainzReleaseGroupID"),
+    "replaygain_track_gain": ("ReplayGain faixa (gain)", "avancado", False,
+                              "TXXX:REPLAYGAIN_TRACK_GAIN",
+                              "REPLAYGAIN_TRACK_GAIN",
+                              _IT + "REPLAYGAIN_TRACK_GAIN",
+                              "WM/ReplayGainTrackGain"),
+    "replaygain_track_peak": ("ReplayGain faixa (peak)", "avancado", False,
+                              "TXXX:REPLAYGAIN_TRACK_PEAK",
+                              "REPLAYGAIN_TRACK_PEAK",
+                              _IT + "REPLAYGAIN_TRACK_PEAK",
+                              "WM/ReplayGainTrackPeak"),
+    "replaygain_album_gain": ("ReplayGain álbum (gain)", "avancado", False,
+                              "TXXX:REPLAYGAIN_ALBUM_GAIN",
+                              "REPLAYGAIN_ALBUM_GAIN",
+                              _IT + "REPLAYGAIN_ALBUM_GAIN",
+                              "WM/ReplayGainAlbumGain"),
+    "replaygain_album_peak": ("ReplayGain álbum (peak)", "avancado", False,
+                              "TXXX:REPLAYGAIN_ALBUM_PEAK",
+                              "REPLAYGAIN_ALBUM_PEAK",
+                              _IT + "REPLAYGAIN_ALBUM_PEAK",
+                              "WM/ReplayGainAlbumPeak"),
+    "language": ("Idioma", "avancado", False, "TLAN", "LANGUAGE",
+                 _IT + "LANGUAGE", "WM/Language"),
+    "arranger": ("Arranjador", "avancado", True, "TIPL:arranger", "ARRANGER",
+                 _IT + "ARRANGER", "WM/Arranger"),
+    "producer": ("Produtor", "avancado", True, "TIPL:producer", "PRODUCER",
+                 _IT + "PRODUCER", "WM/Producer"),
+    "lyricist": ("Letrista", "avancado", True, "TEXT", "LYRICIST",
+                 _IT + "LYRICIST", "WM/Writer"),
+    "conductor": ("Maestro/regente", "avancado", False, "TPE3", "CONDUCTOR",
+                  _IT + "CONDUCTOR", "WM/Conductor"),
+    "publisher": ("Editora", "avancado", False, "TPUB", "PUBLISHER",
+                  _IT + "PUBLISHER", "WM/PublisherName"),
+    "copyright": ("Copyright", "avancado", False, "TCOP", "COPYRIGHT", "cprt",
+                  "Copyright"),
+    "encoded_by": ("Codificador", "avancado", False, "TENC",
+                   ("ENCODEDBY", "ENCODER"), _IT + "ENCODEDBY", "WM/EncodedBy"),
+    "synced_lyrics": ("Letra sincronizada (LRC)", "avancado", False, None,
+                      ("SYNCEDLYRICS", "SYNCED_LYRICS"),
+                      _IT + "SYNCEDLYRICS", "WM/SyncedLyrics"),
+    # ---- Ano Letivo (campos customizados do SonicTag) ----
+    "coletanea_codigo": ("Código da coletânea", "projeto", False,
+                         "TXXX:SONICTAG_COLETANEA", "SONICTAG_COLETANEA",
+                         _ST + "SONICTAG_COLETANEA", "WM/SonicTagColetanea"),
+    "coletanea_periodo": ("Trimestre/período", "projeto", False,
+                          "TXXX:SONICTAG_PERIODO", "SONICTAG_PERIODO",
+                          _ST + "SONICTAG_PERIODO", "WM/SonicTagPeriodo"),
+    "oscar_medalhas": ("Medalhas do Prêmio Legítimo", "projeto", False,
+                       "TXXX:SONICTAG_OSCAR", "SONICTAG_OSCAR",
+                       _ST + "SONICTAG_OSCAR", "WM/SonicTagOscar"),
 }
+
+ALL_FIELDS = list(_FIELD_SPECS)
+# Compatibilidade: FIELDS sempre foi "todos os campos editáveis".
+FIELDS = ALL_FIELDS
+BASIC_FIELDS = [n for n, s in _FIELD_SPECS.items() if s[1] == "basico"]
+ADVANCED_FIELDS = [n for n, s in _FIELD_SPECS.items() if s[1] == "avancado"]
+PROJECT_FIELDS = [n for n, s in _FIELD_SPECS.items() if s[1] == "projeto"]
+FIELD_LABELS = {name: spec[0] for name, spec in _FIELD_SPECS.items()}
+FIELD_SECTIONS = {name: spec[1] for name, spec in _FIELD_SPECS.items()}
+MULTI_FIELDS = {name for name, spec in _FIELD_SPECS.items() if spec[2]}
 EXTENSIONS = {".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".mp4", ".wav", ".wma"}
+
+
+def split_multi(value: str) -> list[str]:
+    """'A; B' -> ['A', 'B'] (separador do Rufin). Valor único fica intacto."""
+    return [part.strip() for part in (value or "").split(";") if part.strip()]
+
+
+def join_multi(values) -> str:
+    return "; ".join(str(v).strip() for v in values if str(v).strip())
 
 
 class SaveError(Exception):
@@ -49,7 +222,7 @@ class SaveError(Exception):
 @dataclass
 class Track:
     path: Path
-    tags: dict = field(default_factory=lambda: {f: "" for f in FIELDS})
+    tags: dict = field(default_factory=lambda: {f: "" for f in ALL_FIELDS})
     cover: bytes | None = None
     cover_mime: str = "image/jpeg"
     duration: float = 0.0
@@ -57,6 +230,11 @@ class Track:
     dirty: bool = False
     _saved_tags: dict = field(default_factory=dict, repr=False)
     _saved_cover: bytes | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        # Garante todas as chaves canônicas, mesmo vindo de código antigo.
+        for name in ALL_FIELDS:
+            self.tags.setdefault(name, "")
 
     @property
     def fmt(self) -> str:
@@ -68,6 +246,8 @@ class Track:
     def restore(self, snap):
         self.tags, self.cover, self.cover_mime, p = snap
         self.tags = dict(self.tags)
+        for name in ALL_FIELDS:
+            self.tags.setdefault(name, "")
         self.path = Path(p)
         self.refresh_dirty()
 
@@ -83,35 +263,24 @@ class Track:
         self.tags[name] = value
         self.refresh_dirty()
 
+    def changed_fields(self) -> set:
+        """Campos alterados desde a leitura/último salvamento.
+
+        Sem foto do estado salvo (Track montada à mão), tudo conta como
+        alterado. É o que permite preservar tags desconhecidas: campo
+        não alterado nem é tocado no arquivo.
+        """
+        if not self._saved_tags:
+            return {n for n in ALL_FIELDS if self.tags.get(n)}
+        return {n for n in ALL_FIELDS
+                if self.tags.get(n, "") != self._saved_tags.get(n, "")}
+
     def duration_str(self) -> str:
         s = int(round(self.duration))
         return f"{s // 60}:{s % 60:02d}" if s else ""
 
 
 # ---------------------------------------------------------------- leitura
-
-_ID3_FRAMES = {
-    "title": "TIT2", "artist": "TPE1", "album": "TALB", "album_artist": "TPE2",
-    "track": "TRCK", "disc": "TPOS", "genre": "TCON", "composer": "TCOM",
-}
-_VORBIS_KEYS = {
-    "title": "title", "artist": "artist", "album": "album",
-    "album_artist": "albumartist", "year": "date", "track": "tracknumber",
-    "disc": "discnumber", "genre": "genre", "composer": "composer",
-    "comment": "comment", "lyrics": "lyrics",
-}
-_MP4_KEYS = {
-    "title": "\xa9nam", "artist": "\xa9ART", "album": "\xa9alb",
-    "album_artist": "aART", "year": "\xa9day", "genre": "\xa9gen",
-    "composer": "\xa9wrt", "comment": "\xa9cmt", "lyrics": "\xa9lyr",
-}
-_ASF_KEYS = {
-    "title": "Title", "artist": "Author", "album": "WM/AlbumTitle",
-    "album_artist": "WM/AlbumArtist", "year": "WM/Year",
-    "track": "WM/TrackNumber", "disc": "WM/PartOfSet", "genre": "WM/Genre",
-    "composer": "WM/Composer", "comment": "Description", "lyrics": "WM/Lyrics",
-}
-
 
 def _first(value) -> str:
     if value is None:
@@ -121,44 +290,228 @@ def _first(value) -> str:
     return str(value)
 
 
+def _values(value) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [str(v) for v in value if str(v).strip()]
+    return [str(value)] if str(value).strip() else []
+
+
+def _field_value(name: str, values) -> str:
+    """Junta valores lidos no formato de exibição do campo."""
+    vals = _values(values)
+    if name in MULTI_FIELDS:
+        return join_multi(vals)
+    return vals[0] if vals else ""
+
+
+# --- estrelas: FMPS_RATING (0.0–1.0, Rufin) <-> 0–5; POPM (0–255) idem.
+_POPM_WRITE = [0, 1, 64, 128, 196, 255]  # escala do Windows Media Player
+
+
+def stars_to_fmps(stars: int) -> str:
+    return f"{stars / 5:.1f}"
+
+
+def fmps_to_stars(value) -> int:
+    try:
+        number = float(str(value).strip().replace(",", "."))
+    except (TypeError, ValueError):
+        return 0
+    if number <= 0:
+        return 0
+    if number > 1:  # alguém gravou 0–5, 0–10 ou 0–100 no FMPS_RATING
+        return rating_number_to_stars(number)
+    return max(0, min(5, round(number * 5)))
+
+
+def rating_number_to_stars(number: float) -> int:
+    """RATING genérico: 0–5, 0–10 ou 0–100, conforme a escala do valor."""
+    if number <= 0:
+        return 0
+    if number <= 5:
+        return max(0, min(5, round(number)))
+    if number <= 10:
+        return max(0, min(5, round(number / 2)))
+    return max(0, min(5, round(number / 20)))
+
+
+def popm_to_stars(rating: int) -> int:
+    # Limiares nos pontos médios da escala WMP; também acerta a escala
+    # linear do Rufin (51/102/153/204/255) quando o FMPS_RATING existe
+    # (ele tem prioridade na leitura).
+    if rating <= 0:
+        return 0
+    if rating <= 32:
+        return 1
+    if rating <= 96:
+        return 2
+    if rating <= 162:
+        return 3
+    if rating <= 225:
+        return 4
+    return 5
+
+
+def _rating_str(stars: int) -> str:
+    return str(stars) if stars else ""
+
+
+def _parse_stars(value: str) -> int:
+    try:
+        return max(0, min(5, int(float(str(value).strip() or 0))))
+    except (TypeError, ValueError):
+        return 0
+
+
+# --- letra sincronizada: LRC <-> SYLT
+_LRC_LINE = re.compile(r"\[(\d+):(\d{2})(?:[.:](\d{1,3}))?\]\s?(.*)")
+
+
+def lrc_to_sylt(text: str):
+    """'[00:12.50] verso' -> [(verso, 12500), ...] para o frame SYLT."""
+    entries = []
+    for line in (text or "").splitlines():
+        match = _LRC_LINE.match(line.strip())
+        if not match:
+            continue
+        minutes, seconds = int(match.group(1)), int(match.group(2))
+        frac = (match.group(3) or "0").ljust(3, "0")[:3]
+        stamp = (minutes * 60 + seconds) * 1000 + int(frac)
+        entries.append((match.group(4), stamp))
+    return entries
+
+
+def sylt_to_lrc(entries) -> str:
+    lines = []
+    for text, stamp in entries or []:
+        stamp = int(stamp)
+        minutes, rest = divmod(stamp, 60000)
+        seconds, millis = divmod(rest, 1000)
+        lines.append(f"[{minutes:02d}:{seconds:02d}.{millis // 10:02d}] {text}")
+    return "\n".join(lines)
+
+
+def _spec_id3(name: str):
+    return _FIELD_SPECS[name][3]
+
+
 def _read_id3(audio, track: Track):
     tags = audio.tags
     if tags is None:
         return
-    for name, frame_id in _ID3_FRAMES.items():
+    for name in ALL_FIELDS:
+        spec = _spec_id3(name)
+        if spec is None or name in ("track", "disc"):
+            continue
+        if spec.startswith("TXXX:"):
+            desc = spec[5:].lower()
+            for frame in tags.getall("TXXX"):
+                if (frame.desc or "").lower() == desc:
+                    track.tags[name] = _field_value(name, frame.text)
+                    break
+        elif spec.startswith("TIPL:"):
+            role = spec[5:].lower()
+            people = []
+            for frame in tags.getall("TIPL") + tags.getall("IPLS"):
+                people += [person for r, person in frame.people
+                           if r.lower() == role]
+            track.tags[name] = _field_value(name, people)
+        elif spec == "UFID":
+            for frame in tags.getall("UFID"):
+                if "musicbrainz" in (frame.owner or "").lower():
+                    track.tags[name] = frame.data.decode("utf-8", "replace")
+                    break
+        else:
+            frame = tags.get(spec)
+            if frame is not None:
+                track.tags[name] = _field_value(
+                    name, getattr(frame, "text", []))
+    # faixa/disco/ano/comentário/letra/estrelas: tratamento especial
+    for name, frame_id in (("track", "TRCK"), ("disc", "TPOS")):
         frame = tags.get(frame_id)
         if frame is not None:
             track.tags[name] = _first(frame.text)
-    for frame_id in ("TDRC", "TYER", "TDOR"):
+    for frame_id in ("TDRC", "TYER"):
         frame = tags.get(frame_id)
         if frame is not None and _first(frame.text):
             track.tags["year"] = _first(frame.text)[:4]
             break
-    comm = tags.getall("COMM")
+    if not track.tags["original_date"]:
+        frame = tags.get("TORY")  # nome do TDOR no ID3v2.3
+        if frame is not None:
+            track.tags["original_date"] = _first(frame.text)
+    comm = [f for f in tags.getall("COMM") if not (f.desc or "")]
     if comm:
         track.tags["comment"] = _first(comm[0].text)
     uslt = tags.getall("USLT")
     if uslt:
         track.tags["lyrics"] = _first(uslt[0].text)
+    sylt = tags.getall("SYLT")
+    if sylt:
+        track.tags["synced_lyrics"] = sylt_to_lrc(sylt[0].text)
+    stars = 0
+    for frame in tags.getall("TXXX"):
+        if (frame.desc or "").lower() == "fmps_rating":
+            stars = fmps_to_stars(_first(frame.text))
+            break
+    if not stars:
+        popms = tags.getall("POPM")
+        if popms:
+            stars = popm_to_stars(max(f.rating for f in popms))
+    track.tags["rating"] = _rating_str(stars)
     apic = tags.getall("APIC")
-    if apic:
-        track.cover = bytes(apic[0].data)
-        track.cover_mime = apic[0].mime or "image/jpeg"
+    front = [f for f in apic if f.type == 3] or apic
+    if front:
+        track.cover = bytes(front[0].data)
+        track.cover_mime = front[0].mime or "image/jpeg"
+
+
+def _vorbis_keys(name: str) -> tuple:
+    spec = _FIELD_SPECS[name][4]
+    return spec if isinstance(spec, tuple) else (spec,)
 
 
 def _read_vorbis(audio, track: Track):
     if audio.tags is None:
         return
-    lowered = {k.lower(): v for k, v in audio.tags.items()}
-    for name, key in _VORBIS_KEYS.items():
-        value = _first(lowered.get(key))
-        if name == "year":
-            value = value[:4]
-        track.tags[name] = value
+    lowered = {}
+    for key, value in audio.tags.items():
+        lowered.setdefault(key.lower(), value)
+    for name in ALL_FIELDS:
+        if name in ("track", "disc", "rating"):
+            continue
+        for key in _vorbis_keys(name):
+            if key.lower() in lowered:
+                value = _field_value(name, lowered[key.lower()])
+                if name == "year":
+                    value = value[:4]
+                track.tags[name] = value
+                break
+    for name, num_key, total_keys in (
+            ("track", "tracknumber", ("tracktotal", "totaltracks")),
+            ("disc", "discnumber", ("disctotal", "totaldiscs"))):
+        number = _first(lowered.get(num_key))
+        if number and "/" not in number:
+            for total_key in total_keys:
+                total = _first(lowered.get(total_key))
+                if total:
+                    number = f"{number}/{total}"
+                    break
+        track.tags[name] = number
+    stars = fmps_to_stars(_first(lowered.get("fmps_rating")))
+    if not stars and "rating" in lowered:
+        try:
+            stars = rating_number_to_stars(float(_first(lowered["rating"])))
+        except ValueError:
+            stars = 0
+    track.tags["rating"] = _rating_str(stars)
     pictures = getattr(audio, "pictures", None)
     if pictures:
-        track.cover = bytes(pictures[0].data)
-        track.cover_mime = pictures[0].mime or "image/jpeg"
+        front = [p for p in pictures if p.type == 3] or pictures
+        track.cover = bytes(front[0].data)
+        track.cover_mime = front[0].mime or "image/jpeg"
         return
     encoded = _first(lowered.get("metadata_block_picture"))
     if encoded:
@@ -170,22 +523,48 @@ def _read_vorbis(audio, track: Track):
             pass
 
 
+def _mp4_text(value) -> list[str]:
+    result = []
+    for item in _values(value):
+        result.append(item)
+    # Átomos livres vêm como bytes no mutagen.
+    raw = value if isinstance(value, (list, tuple)) else [value]
+    decoded = []
+    for item in raw:
+        if isinstance(item, bytes):
+            decoded.append(item.decode("utf-8", "replace"))
+        elif item is not None:
+            decoded.append(str(item))
+    return [d for d in decoded if d.strip()] or result
+
+
 def _read_mp4(audio, track: Track):
     if audio.tags is None:
         return
-    for name, key in _MP4_KEYS.items():
-        value = _first(audio.tags.get(key))
-        if name == "year":
-            value = value[:4]
-        track.tags[name] = value
-    trkn = audio.tags.get("trkn")
-    if trkn:
-        n, total = trkn[0]
-        track.tags["track"] = f"{n}/{total}" if total else str(n)
-    disk = audio.tags.get("disk")
-    if disk:
-        n, total = disk[0]
-        track.tags["disc"] = f"{n}/{total}" if total else str(n)
+    for name in ALL_FIELDS:
+        if name in ("track", "disc", "rating", "bpm"):
+            continue
+        key = _FIELD_SPECS[name][5]
+        if key in audio.tags:
+            value = _field_value(name, _mp4_text(audio.tags[key]))
+            if name == "year":
+                value = value[:4]
+            track.tags[name] = value
+    for name, key in (("track", "trkn"), ("disc", "disk")):
+        pair = audio.tags.get(key)
+        if pair:
+            n, total = pair[0]
+            track.tags[name] = f"{n}/{total}" if total else str(n)
+    tmpo = audio.tags.get("tmpo")
+    if tmpo:
+        track.tags["bpm"] = str(tmpo[0])
+    stars = fmps_to_stars(_first(_mp4_text(
+        audio.tags.get(_IT + "FMPS_RATING"))))
+    if not stars:
+        rate = audio.tags.get("rate")
+        if rate:
+            stars = rating_number_to_stars(float(rate[0]))
+    track.tags["rating"] = _rating_str(stars)
     covr = audio.tags.get("covr")
     if covr:
         track.cover = bytes(covr[0])
@@ -197,11 +576,27 @@ def _read_mp4(audio, track: Track):
 def _read_asf(audio, track: Track):
     if audio.tags is None:
         return
-    for name, key in _ASF_KEYS.items():
-        value = _first(audio.tags.get(key))
-        if name == "year":
-            value = value[:4]
-        track.tags[name] = value
+    for name in ALL_FIELDS:
+        if name == "rating":
+            continue
+        key = _FIELD_SPECS[name][6]
+        values = [str(attr.value) for attr in audio.tags.get(key, [])]
+        if values:
+            value = _field_value(name, values)
+            if name == "year":
+                value = value[:4]
+            track.tags[name] = value
+    # WM/SharedUserRating: 0–99 (escala do Windows Media Player).
+    rating = audio.tags.get("WM/SharedUserRating")
+    if rating:
+        try:
+            number = float(rating[0].value)
+            stars = (0 if number <= 0 else 1 if number <= 12 else
+                     2 if number <= 37 else 3 if number <= 62 else
+                     4 if number <= 87 else 5)
+            track.tags["rating"] = _rating_str(stars)
+        except (TypeError, ValueError):
+            pass
     pics = audio.tags.get("WM/Picture")
     if pics:
         raw = bytes(pics[0].value)
@@ -257,36 +652,115 @@ def scan_folder(folder: Path, recursive: bool = True):
 
 
 # ---------------------------------------------------------------- escrita
+# Só campos alterados são reescritos (ver Track.changed_fields). Campo
+# alterado para "" é removido do arquivo; todo o resto fica como estava.
 
 _ID3_CLASSES = {
-    "title": TIT2, "artist": TPE1, "album": TALB, "album_artist": TPE2,
-    "track": TRCK, "disc": TPOS, "genre": TCON, "composer": TCOM,
+    "TIT1": TIT1, "TIT2": TIT2, "TIT3": TIT3, "TPE1": TPE1, "TPE2": TPE2,
+    "TPE3": TPE3, "TSOP": TSOP, "TSO2": TSO2, "TSOA": TSOA, "TSOT": TSOT,
+    "TALB": TALB, "TRCK": TRCK, "TPOS": TPOS, "TCON": TCON, "TCOM": TCOM,
+    "TEXT": TEXT, "TMOO": TMOO, "TBPM": TBPM, "TKEY": TKEY, "TSRC": TSRC,
+    "TPUB": TPUB, "TCOP": TCOP, "TENC": TENC, "TLAN": TLAN, "TDOR": TDOR,
 }
+
+
+def _id3_del_txxx(tags, desc: str):
+    for frame in list(tags.getall("TXXX")):
+        if (frame.desc or "").lower() == desc.lower():
+            del tags[frame.HashKey]
+
+
+def _write_id3_field(tags, name: str, value: str):
+    spec = _spec_id3(name)
+    values = split_multi(value) if name in MULTI_FIELDS else (
+        [value] if value else [])
+    if name == "year":
+        # Só o ano é canônico aqui; data completa existente é preservada
+        # quando o ano não muda (campo não alterado nem chega aqui).
+        tags.delall("TDRC")
+        tags.delall("TYER")
+        if value:
+            tags.add(TYER(encoding=3, text=value[:4]))
+        return
+    if name == "comment":
+        for frame in list(tags.getall("COMM")):
+            if not (frame.desc or ""):
+                del tags[frame.HashKey]
+        if value:
+            tags.add(COMM(encoding=3, lang="por", desc="", text=value))
+        return
+    if name == "lyrics":
+        for frame in list(tags.getall("USLT")):
+            if not (frame.desc or ""):
+                del tags[frame.HashKey]
+        if value:
+            tags.add(USLT(encoding=3, lang="por", desc="", text=value))
+        return
+    if name == "synced_lyrics":
+        tags.delall("SYLT")
+        entries = lrc_to_sylt(value)
+        if entries:
+            tags.add(SYLT(encoding=3, lang="por", format=2, type=1,
+                          desc="", text=entries))
+        return
+    if name == "rating":
+        stars = _parse_stars(value)
+        _id3_del_txxx(tags, "FMPS_RATING")
+        tags.delall("POPM")
+        if stars:
+            tags.add(TXXX(encoding=3, desc="FMPS_RATING",
+                          text=stars_to_fmps(stars)))
+            tags.add(POPM(email="SonicTag Studio",
+                          rating=_POPM_WRITE[stars], count=0))
+        return
+    if spec is None:
+        return
+    if spec.startswith("TXXX:"):
+        desc = spec[5:]
+        _id3_del_txxx(tags, desc)
+        if values:
+            tags.add(TXXX(encoding=3, desc=desc, text=values))
+    elif spec.startswith("TIPL:"):
+        role = spec[5:]
+        # Mantém os outros papéis do TIPL/IPLS; troca só este.
+        people = []
+        for frame in tags.getall("TIPL") + tags.getall("IPLS"):
+            people += [[r, p] for r, p in frame.people
+                       if r.lower() != role.lower()]
+        tags.delall("TIPL")
+        tags.delall("IPLS")
+        people += [[role, person] for person in values]
+        if people:
+            tags.add(TIPL(encoding=3, people=people))
+    elif spec == "UFID":
+        for frame in list(tags.getall("UFID")):
+            if "musicbrainz" in (frame.owner or "").lower():
+                del tags[frame.HashKey]
+        if value:
+            tags.add(UFID(owner="http://musicbrainz.org",
+                          data=value.encode("utf-8")))
+    else:
+        tags.delall(spec)
+        if name == "original_date":
+            tags.delall("TORY")
+        if values:
+            tags.add(_ID3_CLASSES[spec](encoding=3, text=values))
 
 
 def _write_id3(audio, track: Track, id3_version: int):
     if audio.tags is None:
         audio.add_tags()
     tags = audio.tags
-    for name, cls in _ID3_CLASSES.items():
-        frame_id = _ID3_FRAMES[name]
-        tags.delall(frame_id)
-        if track.tags[name]:
-            tags.add(cls(encoding=3, text=track.tags[name]))
-    for frame_id in ("TDRC", "TYER", "TDOR"):
-        tags.delall(frame_id)
-    if track.tags["year"]:
-        tags.add(TYER(encoding=3, text=track.tags["year"]))
-    tags.delall("COMM")
-    if track.tags["comment"]:
-        tags.add(COMM(encoding=3, lang="por", desc="", text=track.tags["comment"]))
-    tags.delall("USLT")
-    if track.tags["lyrics"]:
-        tags.add(USLT(encoding=3, lang="por", desc="", text=track.tags["lyrics"]))
-    tags.delall("APIC")
-    if track.cover:
-        tags.add(APIC(encoding=3, mime=track.cover_mime, type=3,
-                      desc="Capa", data=track.cover))
+    for name in sorted(track.changed_fields()):
+        _write_id3_field(tags, name, track.tags.get(name, ""))
+    if track.cover != track._saved_cover:
+        # Troca só a capa frontal; outras imagens (contracapa etc.) ficam.
+        for frame in list(tags.getall("APIC")):
+            if frame.type == 3:
+                del tags[frame.HashKey]
+        if track.cover:
+            tags.add(APIC(encoding=3, mime=track.cover_mime, type=3,
+                          desc="Capa", data=track.cover))
     audio.save(v2_version=id3_version)
 
 
@@ -306,27 +780,73 @@ def _make_picture(track: Track) -> Picture:
     return pic
 
 
+def _vorbis_del(audio, key: str):
+    for existing in list(audio.tags.keys()):
+        if existing.lower() == key.lower():
+            del audio.tags[existing]
+
+
 def _write_vorbis(audio, track: Track):
     if audio.tags is None:
         audio.add_tags()
-    for name, key in _VORBIS_KEYS.items():
-        # remove variações de caixa da mesma chave
-        for existing in list(audio.tags.keys()):
-            if existing.lower() == key:
-                del audio.tags[existing]
-        if track.tags[name]:
-            audio.tags[key] = [track.tags[name]]
-    if isinstance(audio, FLAC):
-        audio.clear_pictures()
-        if track.cover:
-            audio.add_picture(_make_picture(track))
-    else:  # OGG/Opus: capa via metadata_block_picture
-        for existing in list(audio.tags.keys()):
-            if existing.lower() == "metadata_block_picture":
-                del audio.tags[existing]
-        if track.cover:
-            encoded = base64.b64encode(_make_picture(track).write()).decode("ascii")
-            audio.tags["metadata_block_picture"] = [encoded]
+    changed = track.changed_fields()
+    for name in sorted(changed):
+        value = track.tags.get(name, "")
+        if name in ("track", "disc"):
+            num_key = "tracknumber" if name == "track" else "discnumber"
+            total_keys = (("tracktotal", "totaltracks") if name == "track"
+                          else ("disctotal", "totaldiscs"))
+            _vorbis_del(audio, num_key)
+            for total_key in total_keys:
+                _vorbis_del(audio, total_key)
+            pair = _parse_pair(value)
+            if pair:
+                audio.tags[num_key] = [str(pair[0])]
+                if pair[1]:
+                    audio.tags[total_keys[0]] = [str(pair[1])]
+            elif value:
+                audio.tags[num_key] = [value]
+            continue
+        if name == "rating":
+            stars = _parse_stars(value)
+            # RATING genérico só é atualizado se já existia no arquivo,
+            # mantendo a escala que ele já usava (0–5, 0–10 ou 0–100).
+            old_rating = None
+            for key in list(audio.tags.keys()):
+                if key.lower() == "rating":
+                    old_rating = _first(audio.tags[key])
+                    del audio.tags[key]
+            _vorbis_del(audio, "FMPS_RATING")
+            if stars:
+                audio.tags["FMPS_RATING"] = [stars_to_fmps(stars)]
+                if old_rating is not None:
+                    try:
+                        old_number = float(old_rating)
+                    except ValueError:
+                        old_number = 100
+                    scale = 1 if old_number <= 5 else 2 if old_number <= 10 else 20
+                    audio.tags["RATING"] = [str(stars * scale)]
+            continue
+        keys = _vorbis_keys(name)
+        for key in keys:
+            _vorbis_del(audio, key)
+        if value:
+            values = split_multi(value) if name in MULTI_FIELDS else [value]
+            audio.tags[keys[0]] = values
+    if track.cover != track._saved_cover:
+        if isinstance(audio, FLAC):
+            others = [p for p in audio.pictures if p.type != 3]
+            audio.clear_pictures()
+            for pic in others:
+                audio.add_picture(pic)
+            if track.cover:
+                audio.add_picture(_make_picture(track))
+        else:  # OGG/Opus: capa via metadata_block_picture
+            _vorbis_del(audio, "metadata_block_picture")
+            if track.cover:
+                encoded = base64.b64encode(
+                    _make_picture(track).write()).decode("ascii")
+                audio.tags["metadata_block_picture"] = [encoded]
     audio.save()
 
 
@@ -340,48 +860,90 @@ def _parse_pair(value: str):
 def _write_mp4(audio, track: Track):
     if audio.tags is None:
         audio.add_tags()
-    for name, key in _MP4_KEYS.items():
-        if track.tags[name]:
-            audio.tags[key] = [track.tags[name]]
+    for name in sorted(track.changed_fields()):
+        value = track.tags.get(name, "")
+        if name in ("track", "disc"):
+            key = "trkn" if name == "track" else "disk"
+            pair = _parse_pair(value)
+            if pair:
+                audio.tags[key] = [pair]
+            elif key in audio.tags:
+                del audio.tags[key]
+            continue
+        if name == "bpm":
+            digits = re.search(r"\d+", value or "")
+            if digits:
+                audio.tags["tmpo"] = [int(digits.group())]
+            elif "tmpo" in audio.tags:
+                del audio.tags["tmpo"]
+            continue
+        if name == "rating":
+            stars = _parse_stars(value)
+            key = _IT + "FMPS_RATING"
+            if stars:
+                audio.tags[key] = [stars_to_fmps(stars).encode("utf-8")]
+                audio.tags["rate"] = [str(stars * 20)]
+            else:
+                for k in (key, "rate"):
+                    if k in audio.tags:
+                        del audio.tags[k]
+            continue
+        key = _FIELD_SPECS[name][5]
+        if value:
+            values = split_multi(value) if name in MULTI_FIELDS else [value]
+            if key.startswith("----:"):
+                audio.tags[key] = [v.encode("utf-8") for v in values]
+            else:
+                audio.tags[key] = values
         elif key in audio.tags:
             del audio.tags[key]
-    for name, key in (("track", "trkn"), ("disc", "disk")):
-        pair = _parse_pair(track.tags[name])
-        if pair:
-            audio.tags[key] = [pair]
-        elif key in audio.tags:
-            del audio.tags[key]
-    if track.cover:
-        fmt = (MP4Cover.FORMAT_PNG if track.cover_mime == "image/png"
-               else MP4Cover.FORMAT_JPEG)
-        audio.tags["covr"] = [MP4Cover(track.cover, imageformat=fmt)]
-    elif "covr" in audio.tags:
-        del audio.tags["covr"]
+    if track.cover != track._saved_cover:
+        if track.cover:
+            fmt = (MP4Cover.FORMAT_PNG if track.cover_mime == "image/png"
+                   else MP4Cover.FORMAT_JPEG)
+            audio.tags["covr"] = [MP4Cover(track.cover, imageformat=fmt)]
+        elif "covr" in audio.tags:
+            del audio.tags["covr"]
     audio.save()
 
 
 def _write_asf(audio, track: Track):
     if audio.tags is None:
         audio.add_tags()
-    for name, key in _ASF_KEYS.items():
+    for name in sorted(track.changed_fields()):
+        value = track.tags.get(name, "")
+        if name == "rating":
+            stars = _parse_stars(value)
+            key = "WM/SharedUserRating"
+            if key in audio.tags:
+                del audio.tags[key]
+            if stars:
+                # Escala 0–99 do Windows Media Player.
+                audio.tags[key] = [ASFUnicodeAttribute(
+                    str({1: 1, 2: 25, 3: 50, 4: 75, 5: 99}[stars]))]
+            continue
+        key = _FIELD_SPECS[name][6]
         if key in audio.tags:
             del audio.tags[key]
-        if track.tags[name]:
-            audio.tags[key] = [ASFUnicodeAttribute(track.tags[name])]
-    if "WM/Picture" in audio.tags:
-        del audio.tags["WM/Picture"]
-    if track.cover:
-        header = struct.pack("<BI", 3, len(track.cover))
-        raw = (header + track.cover_mime.encode("utf-16-le") + b"\x00\x00"
-               + "Capa".encode("utf-16-le") + b"\x00\x00" + track.cover)
-        audio.tags["WM/Picture"] = [ASFByteArrayAttribute(raw)]
+        if value:
+            values = split_multi(value) if name in MULTI_FIELDS else [value]
+            audio.tags[key] = [ASFUnicodeAttribute(v) for v in values]
+    if track.cover != track._saved_cover:
+        if "WM/Picture" in audio.tags:
+            del audio.tags["WM/Picture"]
+        if track.cover:
+            header = struct.pack("<BI", 3, len(track.cover))
+            raw = (header + track.cover_mime.encode("utf-16-le") + b"\x00\x00"
+                   + "Capa".encode("utf-16-le") + b"\x00\x00" + track.cover)
+            audio.tags["WM/Picture"] = [ASFByteArrayAttribute(raw)]
     audio.save()
 
 
 def save_track(track: Track, id3_version: int = 3) -> None:
     """Salva de forma atômica: escreve numa cópia temporária e substitui.
 
-    Se algo falhar, o arquivo original fica intacto.
+    Se algo falhar, o arquivo original fica intacto. Só os campos
+    alterados são reescritos; tags desconhecidas são preservadas.
     """
     path = track.path
     if not path.exists():
@@ -598,7 +1160,7 @@ def export_csv(tracks, dest: Path):
 
 # ---------------------------------------------------------------- MusicBrainz
 
-USER_AGENT = "SonicTagStudio/1.0 (app de tags para Linux)"
+USER_AGENT = "SonicTagStudio/1.1 (app de tags para Linux)"
 _MB_BASE = "https://musicbrainz.org/ws/2"
 # O MusicBrainz pede no máximo 1 requisição por segundo por cliente.
 _MB_INTERVAL = 1.05
@@ -650,6 +1212,7 @@ def _parse_recordings(data: dict) -> list[dict]:
             "year": (release.get("date") or "")[:4],
             "track": str((media.get("track") or [{}])[0].get("number", "")),
             "release_id": release.get("id", ""),
+            "recording_id": rec.get("id", ""),
             "score": rec.get("score", 0),
             "tracks": [],
         })
